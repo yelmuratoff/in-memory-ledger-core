@@ -1,0 +1,22 @@
+# The scenario the library compiles in. Lines run in stream order; text after # is ignored.
+#
+# ACCOUNT <id> <currency> <opening balance>
+# EVENT <id> <booked day> <value day> <account> CREDIT <currency> <amount> [INSTALMENTS <count>]
+# EVENT <id> <booked day> <value day> <account> DEBIT <currency> <amount>
+# EVENT <id> <booked day> <value day> <account> AUTHORIZATION <auth id> <currency> <amount>
+# EVENT <id> <booked day> <value day> <account> SETTLEMENT <auth id> <currency> <amount>
+# EVENT <id> <booked day> <value day> <account> REVERSAL <event id>
+
+ACCOUNT ACC-001 AED 0.00
+ACCOUNT ACC-002 BHD 0.000
+
+EVENT E1  1 1 ACC-001 CREDIT        AED 1200.00
+EVENT E2  1 1 ACC-001 DEBIT         AED 950.00
+EVENT E3  2 2 ACC-001 AUTHORIZATION Auth-A AED 200.00
+EVENT E4  3 3 ACC-001 CREDIT        AED 400.00
+EVENT E5  4 4 ACC-001 SETTLEMENT    Auth-A AED 185.00
+EVENT E6  4 4 ACC-001 SETTLEMENT    Auth-Z AED 180.00
+EVENT E7  5 2 ACC-001 DEBIT         AED 620.00
+EVENT E8  5 5 ACC-001 AUTHORIZATION Auth-B AED 90.00
+EVENT E9  6 2 ACC-001 REVERSAL      E7
+EVENT E10 5 5 ACC-002 CREDIT        BHD 10.000 INSTALMENTS 3

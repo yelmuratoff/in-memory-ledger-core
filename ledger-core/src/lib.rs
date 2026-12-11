@@ -3,3 +3,5 @@
 pub mod day;
 pub mod ids;
 pub mod money;
+pub mod parse;
+pub mod scenario;

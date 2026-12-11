@@ -6,3 +6,5 @@ Times are local, UTC+5.
 
 - 21:16: Cargo workspace scaffolded: two crates, lint table, pinned toolchain, empty documents. No ledger logic yet.
 - 22:13: Money type: AED and BHD precision, strict parsing, checked arithmetic that refuses to mix currencies. No rounding or splitting yet, those wait for the policy decisions.
+- 22:14: Day window and typed ids for accounts, events and authorizations.
+- 22:16: Scenario model and a parser for `fixtures/scenario.txt`. The fixture holds the two accounts and E1-E10 in stream order. A test pins every parsed event to the spec, and five deliberate code mutations each failed the test that targets them.
