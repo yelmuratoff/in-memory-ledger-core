@@ -49,3 +49,4 @@ Times are local, UTC+5.
   | history ×100 | 481 ms | 153 ms | 70 ms | 38 ms |
 
   Render on the accounts axis still grows 27 times for ten times the accounts. With the interest section's lookup of each account's accruals taken out as a probe, render drops to 110 ms at ×100 and 11 ms at ×10: that lookup scans every accrual for every account.
+- 23:36: The interest section groups the accruals by account once. Replacing the lookup with the first account's accruals fails the full-report test; the fixture report is unchanged. Render at accounts ×10 goes from 41 to 19 ms and at ×100 from 1,120 to 128 ms, so render now grows about seven times for ten times the accounts and ten times for ten times the history. Replay on the history axis still grows 31 times (5 to 156 ms), because a balance adds up the account's whole history.

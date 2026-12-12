@@ -1,14 +1,16 @@
 //! Renders the replayed ledger as the daily text report.
 
+use std::collections::BTreeMap;
 use std::fmt::{self, Write};
 
 use thiserror::Error;
 
 use crate::day::Day;
 use crate::holds::Hold;
+use crate::ids::AccountId;
 use crate::journal::{AsOf, JournalError, Posting, PostingKind};
 use crate::money::{Money, MoneyError};
-use crate::replay::{Ledger, ReplayError};
+use crate::replay::{Accrual, Ledger, ReplayError};
 use crate::scenario::Account;
 
 #[derive(Debug, Error)]
@@ -132,14 +134,17 @@ fn render_errors(out: &mut String, ledger: &Ledger, day: Day) -> Result<(), Repo
 }
 
 fn render_interest(out: &mut String, ledger: &Ledger) -> Result<(), ReportError> {
+    let mut accruals_by_account: BTreeMap<&AccountId, Vec<&Accrual>> = BTreeMap::new();
+    for accrual in &ledger.accruals {
+        accruals_by_account
+            .entry(&accrual.account)
+            .or_default()
+            .push(accrual);
+    }
     writeln!(out, "Interest, 0.04% a day on each day's final balance")?;
     for account in &ledger.accounts {
         writeln!(out, "  {} ({})", account.id, account.currency)?;
-        for accrual in ledger
-            .accruals
-            .iter()
-            .filter(|accrual| accrual.account == account.id)
-        {
+        for accrual in accruals_by_account.get(&account.id).into_iter().flatten() {
             writeln!(
                 out,
                 "    {}: {} on {}",
