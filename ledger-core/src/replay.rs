@@ -1,7 +1,7 @@
 //! Replays the event stream into a journal, closing each day with its overdraft fees and
 //! ending the window with interest capitalization.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use thiserror::Error;
 
@@ -154,7 +154,7 @@ impl From<MoneyError> for Refusal {
 
 struct Engine {
     ledger: Ledger,
-    seen: BTreeSet<EventId>,
+    seen: BTreeMap<EventId, AccountId>,
 }
 
 impl Engine {
@@ -168,13 +168,13 @@ impl Engine {
                 missing_fees: Vec::new(),
                 accruals: Vec::new(),
             },
-            seen: BTreeSet::new(),
+            seen: BTreeMap::new(),
         }
     }
 
     fn apply(&mut self, event: &Event) -> Result<(), ReplayError> {
         let outcome = self.try_apply(event);
-        self.seen.insert(event.id.clone());
+        self.seen.insert(event.id.clone(), event.account.clone());
         match outcome {
             Ok(()) => Ok(()),
             Err(Refusal::Reject(reason)) => {
@@ -306,28 +306,26 @@ impl Engine {
     }
 
     fn reverse(&mut self, event: &Event, target: &EventId) -> Result<(), Refusal> {
-        if !self.seen.contains(target) {
-            return Err(RejectReason::UnknownReversalTarget.into());
-        }
-        let postings = self.ledger.journal.postings();
-        if postings
-            .iter()
+        let target_account = self
+            .seen
+            .get(target)
+            .ok_or(RejectReason::UnknownReversalTarget)?;
+        let journal = &self.ledger.journal;
+        if journal
+            .postings_of(target_account)
             .any(|posting| posting.kind == PostingKind::Reversal { of: target.clone() })
         {
             return Err(RejectReason::AlreadyReversed.into());
         }
-        let originals: Vec<Posting> = postings
-            .iter()
+        let originals: Vec<Posting> = journal
+            .postings_of(target_account)
             .filter(|posting| posting.event.as_ref() == Some(target))
             .cloned()
             .collect();
         if originals.is_empty() {
             return Err(RejectReason::NothingToReverse.into());
         }
-        if originals
-            .iter()
-            .any(|original| original.account != event.account)
-        {
+        if target_account != &event.account {
             return Err(RejectReason::WrongAccount.into());
         }
         for original in originals {
@@ -417,11 +415,10 @@ fn same_currency(account: Currency, amount: Money) -> Result<(), RejectReason> {
 }
 
 fn fee_handled(ledger: &Ledger, account: &AccountId, day: Day) -> bool {
-    let charged = ledger.journal.postings().iter().any(|posting| {
-        posting.kind == PostingKind::OverdraftFee
-            && &posting.account == account
-            && posting.value == day
-    });
+    let charged = ledger
+        .journal
+        .postings_of(account)
+        .any(|posting| posting.kind == PostingKind::OverdraftFee && posting.value == day);
     let refused = ledger
         .missing_fees
         .iter()

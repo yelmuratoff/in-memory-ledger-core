@@ -78,9 +78,8 @@ fn render_account_day(
     )?;
 
     let booked_today = journal
-        .postings()
-        .iter()
-        .filter(|posting| posting.account == account.id && posting.booked == day);
+        .postings_of(&account.id)
+        .filter(|posting| posting.booked == day);
     let entries = booked_today
         .clone()
         .filter(|posting| posting.kind != PostingKind::OverdraftFee)
@@ -147,9 +146,10 @@ fn render_interest(out: &mut String, ledger: &Ledger) -> Result<(), ReportError>
                 accrual.day, accrual.amount, accrual.balance
             )?;
         }
-        let capitalized = ledger.journal.postings().iter().find(|posting| {
-            posting.account == account.id && posting.kind == PostingKind::InterestCapitalization
-        });
+        let capitalized = ledger
+            .journal
+            .postings_of(&account.id)
+            .find(|posting| posting.kind == PostingKind::InterestCapitalization);
         match capitalized {
             Some(posting) => writeln!(
                 out,

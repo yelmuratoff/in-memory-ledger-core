@@ -66,29 +66,48 @@ pub enum JournalError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Journal {
-    openings: BTreeMap<AccountId, Money>,
+    accounts: BTreeMap<AccountId, AccountEntries>,
     postings: Vec<Posting>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AccountEntries {
+    opening: Money,
+    /// Positions in `Journal::postings`, in the order recorded.
+    positions: Vec<usize>,
 }
 
 impl Journal {
     pub fn new(accounts: &[Account]) -> Self {
-        let openings = accounts
+        let accounts = accounts
             .iter()
-            .map(|account| (account.id.clone(), account.opening))
+            .map(|account| {
+                let entries = AccountEntries {
+                    opening: account.opening,
+                    positions: Vec::new(),
+                };
+                (account.id.clone(), entries)
+            })
             .collect();
         Self {
-            openings,
+            accounts,
             postings: Vec::new(),
         }
     }
 
     pub fn currency(&self, account: &AccountId) -> Option<Currency> {
-        self.openings.get(account).map(|opening| opening.currency())
+        self.accounts
+            .get(account)
+            .map(|entries| entries.opening.currency())
     }
 
     /// Records a posting. Nothing already recorded changes.
     pub fn append(&mut self, posting: Posting) -> Result<(), JournalError> {
-        let expected = self.opening(&posting.account)?.currency();
+        let entries = self
+            .accounts
+            .get_mut(&posting.account)
+            .ok_or_else(|| JournalError::UnknownAccount(posting.account.clone()))?;
+        let expected = entries.opening.currency();
         let found = posting.amount.currency();
         if expected != found {
             return Err(JournalError::WrongCurrency {
@@ -97,6 +116,7 @@ impl Journal {
                 found,
             });
         }
+        entries.positions.push(self.postings.len());
         self.postings.push(posting);
         Ok(())
     }
@@ -106,25 +126,28 @@ impl Journal {
         &self.postings
     }
 
+    /// The postings on `account` in the order they were recorded; none for an unknown account.
+    pub fn postings_of(&self, account: &AccountId) -> impl Iterator<Item = &Posting> + Clone {
+        self.accounts
+            .get(account)
+            .into_iter()
+            .flat_map(|entries| &entries.positions)
+            .filter_map(|&position| self.postings.get(position))
+    }
+
     /// The opening balance plus every posting on `account` that `as_of` counts.
     pub fn balance(&self, account: &AccountId, as_of: AsOf) -> Result<Money, JournalError> {
-        let opening = self.opening(account)?;
-        self.postings
-            .iter()
+        let opening = self
+            .accounts
+            .get(account)
+            .ok_or_else(|| JournalError::UnknownAccount(account.clone()))?
+            .opening;
+        self.postings_of(account)
             .filter(|posting| {
-                &posting.account == account
-                    && posting.value <= as_of.value_through
-                    && posting.booked <= as_of.booked_through
+                posting.value <= as_of.value_through && posting.booked <= as_of.booked_through
             })
             .try_fold(opening, |total, posting| total.checked_add(posting.amount))
             .map_err(JournalError::from)
-    }
-
-    fn opening(&self, account: &AccountId) -> Result<Money, JournalError> {
-        self.openings
-            .get(account)
-            .copied()
-            .ok_or_else(|| JournalError::UnknownAccount(account.clone()))
     }
 }
 
@@ -225,6 +248,25 @@ mod tests {
         journal.append(late.clone()).unwrap();
         journal.append(early.clone()).unwrap();
         assert_eq!(journal.postings(), [late, early]);
+    }
+
+    #[test]
+    fn postings_of_lists_one_account_in_recording_order() {
+        let mut journal = journal();
+        let first = posting("A", 3, 3, aed(500));
+        let other = posting("B", 1, 1, Money::from_minor(Currency::Bhd, 10_000));
+        let second = posting("A", 1, 1, aed(-200));
+        journal.append(first.clone()).unwrap();
+        journal.append(other.clone()).unwrap();
+        journal
+            .append(posting("A", 1, 1, Money::zero(Currency::Bhd)))
+            .unwrap_err();
+        journal.append(second.clone()).unwrap();
+        let a: Vec<&Posting> = journal.postings_of(&AccountId::new("A")).collect();
+        assert_eq!(a, [&first, &second]);
+        let b: Vec<&Posting> = journal.postings_of(&AccountId::new("B")).collect();
+        assert_eq!(b, [&other]);
+        assert_eq!(journal.postings_of(&AccountId::new("C")).count(), 0);
     }
 
     #[test]
