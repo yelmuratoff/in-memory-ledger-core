@@ -20,27 +20,27 @@ Every number below comes from this repository. The scale figures come from `carg
 
 # 1. Append-only at scale
 
-**What broke first was my own read path.** A balance was a fold over the whole journal, and a day close asks for one balance per account and day, so each account's checks got slower as every other account grew. At 100× (10,000 accounts, 100,000 events) a replay took 87.6 s and the report 98.8 s, and each tenfold step in accounts cost 67 to 94 times the replay time. The fix was structural: the journal now records the positions of each account's postings, and balances, fee checks, reversals and the report read one account only. The fixture report and the full-report test came out byte for byte the same.
+**What broke first was my own read path.** A balance was a fold over the whole journal, and a day close asks for one balance per account and day, so each account's checks got slower as every other account grew. At 100× (10,000 accounts, 100,000 events) a replay took 87.6 s and the report 98.8 s, and each tenfold step in accounts cost 67 to 94 times the replay time. The fix was structural: the journal now records the positions of each account's postings, and balances, fee checks, reversals and the report read one account only. The measurements then showed two smaller scans of the same kind: every hold was scanned for each authorization, settlement and report line, and every accrual for each account in the interest section. Holds are now found by authorization id and listed per account, and the accruals are grouped once. After each change the fixture report and the full-report test came out byte for byte the same.
 
 | Run | Events | Replay before | Replay after | Report before | Report after |
 |---|--:|--:|--:|--:|--:|
-| accounts ×10 | 10,000 | 934 ms | 21 ms | 1,016 ms | 65 ms |
-| accounts ×100 | 100,000 | 87.6 s | 0.40 s | 98.8 s | 3.6 s |
-| history ×10 | 10,000 | 176 ms | 8 ms | 81 ms | 8 ms |
-| history ×100 | 100,000 | 12.0 s | 0.48 s | 0.8 s | 70 ms |
+| accounts ×10 | 10,000 | 934 ms | 19 ms | 1,016 ms | 19 ms |
+| accounts ×100 | 100,000 | 87.6 s | 107 ms | 98.8 s | 128 ms |
+| history ×10 | 10,000 | 176 ms | 5 ms | 81 ms | 4 ms |
+| history ×100 | 100,000 | 12.0 s | 156 ms | 0.8 s | 41 ms |
 
-Peak memory after the fix was 76 MiB at accounts ×100, of which 24 MB is the report string, and 53 MiB at history ×100. Memory does not break first; time does.
+On the accounts axis both now grow about as fast as the input or slower. Replay on the history axis does not: 31 times for ten times the events per account. Peak memory is 80 MiB at accounts ×100, of which 24 MB is the report string, and 54 MiB at history ×100. Memory does not break first; time does.
 
 **Where state still grows without bound.** Four places, in the order they will hurt:
 
 1. *The close looks back to Day 1.* Any back-dated entry can turn any earlier day negative, so every close re-checks every day since the window opened, and each check folds the account's history. Over six days that is harmless. In production the window is the life of the account, and the close of day N does N checks per account, each over a history that also grows with N.
-2. *Each account's history.* Append-only is a rule, so the history only grows, and a balance is recomputed from the opening balance. The history axis shows it: replay went from 8 ms to 479 ms for ten times the events per account.
-3. *Closed holds.* A settled hold stays in the list that every authorization and settlement scans, and the report scans every hold for every account and day. That is the remaining superlinear term in the table: the report grew 56 times from accounts ×10 to ×100.
+2. *Each account's history.* Append-only is a rule, so the history only grows, and a balance is recomputed from the opening balance. The history axis shows it: replay went from 5 ms to 156 ms for ten times the events per account.
+3. *Closed holds.* A settled hold stays in its account's list, and each authorization walks that list to sum what is still held, so an account pays for every authorization it ever had.
 4. *Seen event ids.* Duplicate detection keeps every event id forever.
 
 **The cheapest structural change that defers this is a balance snapshot at each close.** The two time axes are what make it safe. Once day D has closed, every balance "as known at the close of D" is final, because any later posting carries a booked day after D. So the close can store, per account, the balance of each value day as known at that close. A later balance is that snapshot plus the postings booked since, which are only today's postings and the late ones. The same bookkeeping tells the close where to start: the earliest value day touched by a posting booked since the last close. Days before it cannot have changed, so the look-back shrinks from the whole history to the reach of the latest back-dated entry. The snapshot is a derived view, not a mutation, so the journal stays append-only, and the test for it is cheap: a property test that snapshot plus delta always equals the full fold.
 
-The per-account index is built and measured; the snapshot is not built. I would build it before the window grows past a few weeks, then split holds into an open map and a closed archive and bound duplicate detection by an idempotency window. The per-account index is also the natural partition key once the journal leaves a single process.
+The per-account indexes are built and measured; the snapshot is not built. I would build it before the window grows past a few weeks, then keep a running total of each account's open holds and bound duplicate detection by an idempotency window. The per-account index is also the natural partition key once the journal leaves a single process.
 
 # 2. Value-dated entries in production
 
