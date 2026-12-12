@@ -16,3 +16,15 @@ Times are local, UTC+5.
 - 17:31: Journal: append-only postings that refuse an unknown account or a foreign currency, and a balance on two axes, by value date and by what was booked as of a given day. Five code mutations each failed their targeted test.
 - 17:38: Holds and the replay engine: events in stream order, a close for every day that reassesses fees oldest first, rejections kept outside the journal, reversals that compensate every posting of the target, and capitalization from each day's final balance. 22 engine tests and 3 hold tests on small scenarios with hand-worked numbers; 13 code mutations each failed the test for their rule. One mutation first survived the review-flag test, so the test now covers a day that stays negative only because of its own fee. Found while doing it: a fee caused only by an earlier flagged fee is not flagged itself, noted in `AMBIGUITIES.md`.
 - 17:43: Daily report and the `ledger-replay` binary. Per day and account: closing ledger balance, the balance as known at the end with a mark when later entries restated it, available balance, entries booked, fees assessed, authorization states, then the day's errors; after Day 6 the accruals, the capitalization and the fees to review. A test pins the whole report for a small hand-worked scenario. Two tests on the fixture stream: replaying twice gives the same report, and so does sorting the stream by booked day. That last test fails when E10 is changed to a late BHD debit, so it can detect an order effect. Six report mutations: one survived at first (authorizations shown before the day they were placed), and a test now covers it.
+- 17:55: Scale example (`cargo run --release --example scale -- <accounts|history> <factor>`): a generated stream of 100 accounts with 10 events each, multiplied either in accounts or in events per account. Each ten-event cycle dips an account below zero with a back-dated debit and recovers, so it charges fees and every authorization fits; the first version lost money every cycle and produced 1,800 rejections at history ×10, which would have measured the wrong thing. Release build, replay / render:
+
+  | Run | Events | Replay | Render |
+  |---|---|---|---|
+  | accounts ×1 | 1,000 | 14 ms | 14 ms |
+  | accounts ×10 | 10,000 | 934 ms | 1,016 ms |
+  | accounts ×100 | 100,000 | 87.6 s | 98.8 s |
+  | history ×1 | 1,000 | 10 ms | 11 ms |
+  | history ×10 | 10,000 | 176 ms | 81 ms |
+  | history ×100 | 100,000 | 12.0 s | 0.8 s |
+
+  Ten times the volume costs 67 to 94 times the replay time on the accounts axis, and 18 to 68 times on the history axis. Every balance, fee check and reversal scans the whole journal, so each check costs as much as the whole journal, not as one account's history.
