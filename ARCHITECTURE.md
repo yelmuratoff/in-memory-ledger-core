@@ -25,16 +25,16 @@ Every number below comes from this repository. The scale figures come from `carg
 | Run | Events | Replay before | Replay after | Report before | Report after |
 |---|--:|--:|--:|--:|--:|
 | accounts ×10 | 10,000 | 934 ms | 13 ms | 1,016 ms | 13 ms |
-| accounts ×100 | 100,000 | 87.6 s | 129 ms | 98.8 s | 131 ms |
-| history ×10 | 10,000 | 176 ms | 7 ms | 81 ms | 4 ms |
-| history ×100 | 100,000 | 12.0 s | 214 ms | 0.8 s | 40 ms |
+| accounts ×100 | 100,000 | 87.6 s | 130 ms | 98.8 s | 128 ms |
+| history ×10 | 10,000 | 176 ms | 7 ms | 81 ms | 5 ms |
+| history ×100 | 100,000 | 12.0 s | 216 ms | 0.8 s | 40 ms |
 
-The replay figures after the change include the invariant checks that run after every event and every close. On the accounts axis both now grow about as fast as the input or slower. Replay on the history axis does not: 31 times for ten times the events per account. Peak memory is 81 MiB at accounts ×100, of which 24 MB is the report string, and 53 MiB at history ×100. Memory does not break first; time does.
+The replay figures after the change include the invariant checks that run after every event and every close. On the accounts axis both now grow about as fast as the input or slower. Replay on the history axis does not: 31 times for ten times the events per account. Peak memory is 80 MiB at accounts ×100, of which 24 MB is the report string, and 53 MiB at history ×100. Memory does not break first; time does.
 
 **Where state still grows without bound.** Four places, in the order they will hurt:
 
 1. *The close looks back to Day 1.* Any back-dated entry can turn any earlier day negative, so every close re-checks every day since the window opened, and each check folds the account's history. Over six days that is harmless. In production the window is the life of the account, and the close of day N does N checks per account, each over a history that also grows with N.
-2. *Each account's history.* Append-only is a rule, so the history only grows, and a balance is recomputed from the opening balance. The history axis shows it: replay went from 7 ms to 214 ms for ten times the events per account.
+2. *Each account's history.* Append-only is a rule, so the history only grows, and a balance is recomputed from the opening balance. The history axis shows it: replay went from 7 ms to 216 ms for ten times the events per account.
 3. *Closed holds.* A settled hold stays in its account's list, and each authorization walks that list to sum what is still held, so an account pays for every authorization it ever had.
 4. *Seen event ids.* Duplicate detection keeps every event id forever.
 
