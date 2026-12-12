@@ -2,6 +2,7 @@
 
 pub mod day;
 pub mod ids;
+pub mod journal;
 pub mod money;
 pub mod parse;
 pub mod policy;
