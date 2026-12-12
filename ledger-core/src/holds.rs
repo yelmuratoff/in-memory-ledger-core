@@ -1,5 +1,9 @@
 //! Authorization holds: money set aside on an account until a settlement closes it.
 
+use std::collections::BTreeMap;
+
+use thiserror::Error;
+
 use crate::day::Day;
 use crate::ids::{AccountId, AuthId, EventId};
 use crate::money::{Money, MoneyError};
@@ -41,6 +45,74 @@ impl Hold {
             .as_ref()
             .map(|settlement| self.amount.checked_sub(settlement.amount))
             .transpose()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum HoldsError {
+    #[error("authorization {0} already holds money")]
+    DuplicateAuthorization(AuthId),
+    #[error("no hold for authorization {0}")]
+    UnknownAuthorization(AuthId),
+    #[error("the hold for authorization {0} is already settled")]
+    AlreadySettled(AuthId),
+}
+
+/// Every hold placed, in the order placed, found by authorization id or by account.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Holds {
+    holds: Vec<Hold>,
+    by_auth: BTreeMap<AuthId, usize>,
+    by_account: BTreeMap<AccountId, Vec<usize>>,
+}
+
+impl Holds {
+    /// Every hold in the order it was placed.
+    pub fn all(&self) -> &[Hold] {
+        &self.holds
+    }
+
+    pub fn get(&self, auth: &AuthId) -> Option<&Hold> {
+        self.by_auth
+            .get(auth)
+            .and_then(|&position| self.holds.get(position))
+    }
+
+    /// The holds on `account` in the order they were placed; none for an account without holds.
+    pub fn of(&self, account: &AccountId) -> impl Iterator<Item = &Hold> + Clone {
+        self.by_account
+            .get(account)
+            .into_iter()
+            .flatten()
+            .filter_map(|&position| self.holds.get(position))
+    }
+
+    pub fn place(&mut self, hold: Hold) -> Result<(), HoldsError> {
+        if self.by_auth.contains_key(&hold.auth) {
+            return Err(HoldsError::DuplicateAuthorization(hold.auth));
+        }
+        let position = self.holds.len();
+        self.by_auth.insert(hold.auth.clone(), position);
+        self.by_account
+            .entry(hold.account.clone())
+            .or_default()
+            .push(position);
+        self.holds.push(hold);
+        Ok(())
+    }
+
+    /// Closes the open hold for `auth`. Nothing else about the hold changes.
+    pub fn settle(&mut self, auth: &AuthId, settlement: HoldSettlement) -> Result<(), HoldsError> {
+        let hold = self
+            .by_auth
+            .get(auth)
+            .and_then(|&position| self.holds.get_mut(position))
+            .ok_or_else(|| HoldsError::UnknownAuthorization(auth.clone()))?;
+        if !hold.is_open() {
+            return Err(HoldsError::AlreadySettled(auth.clone()));
+        }
+        hold.settlement = Some(settlement);
+        Ok(())
     }
 }
 
@@ -95,5 +167,77 @@ mod tests {
     fn a_settlement_for_less_releases_the_rest() {
         assert_eq!(hold(2, Some((4, 18_500))).released(), Ok(Some(aed(1_500))));
         assert_eq!(hold(2, Some((4, 20_000))).released(), Ok(Some(aed(0))));
+    }
+
+    fn open_hold(auth: &str, account: &str) -> Hold {
+        Hold {
+            auth: AuthId::new(auth),
+            account: AccountId::new(account),
+            ..hold(1, None)
+        }
+    }
+
+    fn settlement() -> HoldSettlement {
+        HoldSettlement {
+            event: EventId::new("S"),
+            day: day(3),
+            amount: aed(15_000),
+        }
+    }
+
+    #[test]
+    fn holds_are_found_by_authorization_and_listed_per_account_in_placing_order() {
+        let mut holds = Holds::default();
+        holds.place(open_hold("H1", "A")).unwrap();
+        holds.place(open_hold("H2", "B")).unwrap();
+        holds.place(open_hold("H3", "A")).unwrap();
+
+        let auths = |account: &str| -> Vec<String> {
+            holds
+                .of(&AccountId::new(account))
+                .map(|hold| hold.auth.to_string())
+                .collect()
+        };
+        assert_eq!(auths("A"), ["H1", "H3"]);
+        assert_eq!(auths("B"), ["H2"]);
+        assert!(auths("C").is_empty());
+        assert_eq!(holds.get(&AuthId::new("H2")), Some(&open_hold("H2", "B")));
+        assert_eq!(holds.get(&AuthId::new("H4")), None);
+        let all: Vec<String> = holds.all().iter().map(|h| h.auth.to_string()).collect();
+        assert_eq!(all, ["H1", "H2", "H3"]);
+    }
+
+    #[test]
+    fn a_second_hold_with_the_same_authorization_is_refused_and_changes_nothing() {
+        let mut holds = Holds::default();
+        holds.place(open_hold("H1", "A")).unwrap();
+        let before = holds.clone();
+
+        let refused = holds.place(open_hold("H1", "B"));
+
+        assert_eq!(
+            refused,
+            Err(HoldsError::DuplicateAuthorization(AuthId::new("H1")))
+        );
+        assert_eq!(holds, before);
+    }
+
+    #[test]
+    fn settling_closes_the_hold_once_and_only_for_a_known_authorization() {
+        let mut holds = Holds::default();
+        holds.place(open_hold("H1", "A")).unwrap();
+
+        holds.settle(&AuthId::new("H1"), settlement()).unwrap();
+
+        let settled = holds.get(&AuthId::new("H1")).unwrap();
+        assert_eq!(settled.settlement, Some(settlement()));
+        assert_eq!(
+            holds.settle(&AuthId::new("H1"), settlement()),
+            Err(HoldsError::AlreadySettled(AuthId::new("H1")))
+        );
+        assert_eq!(
+            holds.settle(&AuthId::new("H9"), settlement()),
+            Err(HoldsError::UnknownAuthorization(AuthId::new("H9")))
+        );
     }
 }

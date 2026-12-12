@@ -54,7 +54,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             .iter()
             .filter(|posting| posting.kind == PostingKind::OverdraftFee)
             .count(),
-        ledger.holds.len(),
+        ledger.holds.all().len(),
         ledger.rejections.len(),
         replayed.as_millis(),
         rendered.as_millis(),

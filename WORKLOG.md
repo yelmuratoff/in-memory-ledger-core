@@ -39,3 +39,13 @@ Times are local, UTC+5.
 
   Still superlinear: the report sums each account's holds by scanning every hold for every account and day (render ×56 from accounts ×10 to ×100), authorization and settlement scan every hold, and a balance still adds up the account's whole history from its opening balance (replay ×60 from history ×10 to ×100).
 - 23:19: Architecture document `ARCHITECTURE.md`, built with `pandoc ARCHITECTURE.md -o ARCHITECTURE.pdf --pdf-engine=xelatex` to four pages: the scale measurements and the closed-day snapshot as the next structural change, the operational and CBUAE surface of value-dated entries with a gate on back-valued entries as the control, every way a hold ends other than a matching settlement, and the cuts with the risk each defers. Card-scheme and CBUAE claims cite the rule text they come from; where the text does not settle a point (fees left by a merchant reversal, resubmitting a filed return, an overdraft fee on an Islamic current account), the document says so. Peak memory for the scale runs: 76 MiB at accounts ×100, 24 MB of it the report string, and 53 MiB at history ×100.
+- 23:35: Holds are found by authorization id and listed per account, in the order placed. Authorization, settlement and the report no longer scan every hold, and placing a second hold under the same id or settling one twice fails inside the holds type as well as in the replay. Three new hold tests; removing either guard fails its test. The fixture report is byte for byte the same as before. Same runs, three repeats at ×100 within 2%:
+
+  | Run | Replay before | Replay after | Render before | Render after |
+  |---|---|---|---|---|
+  | accounts ×10 | 25 ms | 21 ms | 68 ms | 41 ms |
+  | accounts ×100 | 408 ms | 107 ms | 3,543 ms | 1,120 ms |
+  | history ×10 | 8 ms | 5 ms | 8 ms | 4 ms |
+  | history ×100 | 481 ms | 153 ms | 70 ms | 38 ms |
+
+  Render on the accounts axis still grows 27 times for ten times the accounts. With the interest section's lookup of each account's accruals taken out as a probe, render drops to 110 ms at ×100 and 11 ms at ×10: that lookup scans every accrual for every account.

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use thiserror::Error;
 
 use crate::day::Day;
-use crate::holds::{Hold, HoldSettlement};
+use crate::holds::{Hold, HoldSettlement, Holds, HoldsError};
 use crate::ids::{AccountId, AuthId, EventId};
 use crate::journal::{AsOf, Journal, JournalError, Posting, PostingKind};
 use crate::money::{Currency, Money, MoneyError};
@@ -73,6 +73,8 @@ pub enum ReplayError {
     Journal(#[from] JournalError),
     #[error(transparent)]
     Money(#[from] MoneyError),
+    #[error(transparent)]
+    Holds(#[from] HoldsError),
 }
 
 /// The state of the ledger after the whole window.
@@ -80,7 +82,7 @@ pub enum ReplayError {
 pub struct Ledger {
     pub accounts: Vec<Account>,
     pub journal: Journal,
-    pub holds: Vec<Hold>,
+    pub holds: Holds,
     pub rejections: Vec<Rejection>,
     pub missing_fees: Vec<MissingFee>,
     pub accruals: Vec<Accrual>,
@@ -152,6 +154,12 @@ impl From<MoneyError> for Refusal {
     }
 }
 
+impl From<HoldsError> for Refusal {
+    fn from(error: HoldsError) -> Self {
+        Self::Fail(error.into())
+    }
+}
+
 struct Engine {
     ledger: Ledger,
     seen: BTreeMap<EventId, AccountId>,
@@ -163,7 +171,7 @@ impl Engine {
             ledger: Ledger {
                 accounts: accounts.to_vec(),
                 journal: Journal::new(accounts),
-                holds: Vec::new(),
+                holds: Holds::default(),
                 rejections: Vec::new(),
                 missing_fees: Vec::new(),
                 accruals: Vec::new(),
@@ -243,7 +251,7 @@ impl Engine {
     }
 
     fn authorize(&mut self, event: &Event, auth: &AuthId, amount: Money) -> Result<(), Refusal> {
-        if self.ledger.holds.iter().any(|hold| &hold.auth == auth) {
+        if self.ledger.holds.get(auth).is_some() {
             return Err(RejectReason::DuplicateAuthorization.into());
         }
         let ledger_balance = self
@@ -253,8 +261,8 @@ impl Engine {
         let held = self
             .ledger
             .holds
-            .iter()
-            .filter(|hold| hold.account == event.account && hold.is_open())
+            .of(&event.account)
+            .filter(|hold| hold.is_open())
             .try_fold(Money::zero(amount.currency()), |total, hold| {
                 total.checked_add(hold.amount)
             })?;
@@ -262,14 +270,14 @@ impl Engine {
         if available.checked_sub(amount)?.is_negative() {
             return Err(RejectReason::InsufficientAvailable { available }.into());
         }
-        self.ledger.holds.push(Hold {
+        self.ledger.holds.place(Hold {
             auth: auth.clone(),
             event: event.id.clone(),
             account: event.account.clone(),
             amount,
             placed: event.booked,
             settlement: None,
-        });
+        })?;
         Ok(())
     }
 
@@ -277,8 +285,7 @@ impl Engine {
         let hold = self
             .ledger
             .holds
-            .iter_mut()
-            .find(|hold| &hold.auth == auth)
+            .get(auth)
             .ok_or(RejectReason::UnknownAuthorization)?;
         if hold.account != event.account {
             return Err(RejectReason::WrongAccount.into());
@@ -297,11 +304,12 @@ impl Engine {
             kind: PostingKind::Settlement,
             amount: amount.checked_neg()?,
         })?;
-        hold.settlement = Some(HoldSettlement {
+        let settlement = HoldSettlement {
             event: event.id.clone(),
             day: event.booked,
             amount,
-        });
+        };
+        self.ledger.holds.settle(auth, settlement)?;
         Ok(())
     }
 

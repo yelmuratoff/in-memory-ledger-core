@@ -55,8 +55,8 @@ fn render_account_day(
     )?;
     let held = ledger
         .holds
-        .iter()
-        .filter(|hold| hold.account == account.id && hold.is_active_at_close_of(day))
+        .of(&account.id)
+        .filter(|hold| hold.is_active_at_close_of(day))
         .try_fold(Money::zero(account.currency), |total, hold| {
             total.checked_add(hold.amount)
         })?;
@@ -95,8 +95,8 @@ fn render_account_day(
 
     let authorizations = ledger
         .holds
-        .iter()
-        .filter(|hold| hold.account == account.id && hold.placed <= day)
+        .of(&account.id)
+        .filter(|hold| hold.placed <= day)
         .map(|hold| describe_hold(hold, day))
         .collect::<Result<Vec<_>, _>>()?;
     write_list(out, "authorizations", &authorizations)?;

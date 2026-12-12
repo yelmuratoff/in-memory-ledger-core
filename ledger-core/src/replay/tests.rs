@@ -239,7 +239,7 @@ mod authorizations {
     use super::*;
 
     fn auth_ids(ledger: &Ledger) -> Vec<&str> {
-        ledger.holds.iter().map(|h| h.auth.as_str()).collect()
+        ledger.holds.all().iter().map(|h| h.auth.as_str()).collect()
     }
 
     #[test]
@@ -280,7 +280,7 @@ mod authorizations {
              EVENT S 2 2 A SETTLEMENT AUTH-1 AED 45.00
              EVENT H2 2 2 A AUTHORIZATION AUTH-2 AED 55.00");
         assert!(ledger.rejections.is_empty());
-        let first = ledger.holds.first().unwrap();
+        let first = ledger.holds.all().first().unwrap();
         assert!(!first.is_open());
         assert_eq!(first.released(), Ok(Some(aed("15.00"))));
         assert_eq!(balance(&ledger, "A", 2, 2), aed("55.00"));
@@ -298,7 +298,7 @@ mod authorizations {
                 RejectReason::SettlementExceedsHold { held: aed("60.00") }
             )]
         );
-        assert!(ledger.holds.first().unwrap().is_open());
+        assert!(ledger.holds.all().first().unwrap().is_open());
         assert_eq!(balance(&ledger, "A", 2, 2), aed("100.00"));
     }
 
