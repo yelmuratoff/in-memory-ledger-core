@@ -96,7 +96,6 @@ Each cut kept the build inside the spec. The right column is what each one leave
 | A reversal takes back a whole event; no partial reversal or adjustment. | A partial refund has to be booked as a new credit and loses its link to the original. |
 | Events are trusted: ids are unique only within one parsed file, with no source authentication and no schema version. | Replays across files can double-post, and a malformed producer is indistinguishable from a real event. |
 | A money overflow or journal error aborts the whole replay. | One bad account stops every account. It should be quarantined and the rest should go on. |
-| Invariants are checked by unit, property and mutation tests, not asserted at run time after each event. | A violation in production is noticed only when a report looks wrong. |
 | Two currencies, one per account, no FX. | Multi-currency accounts and conversion at a rate on a value date are new design, not configuration. |
 
 # References

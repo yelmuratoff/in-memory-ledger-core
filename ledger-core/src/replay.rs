@@ -13,6 +13,11 @@ use crate::money::{Currency, Money, MoneyError};
 use crate::policy::{allocate, daily_accrual, overdraft_fee};
 use crate::scenario::{Account, Event, EventKind, Scenario};
 
+mod invariants;
+
+pub use invariants::InvariantViolation;
+use invariants::Recorded;
+
 /// Why an event moved no money.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum RejectReason {
@@ -75,6 +80,8 @@ pub enum ReplayError {
     Money(#[from] MoneyError),
     #[error(transparent)]
     Holds(#[from] HoldsError),
+    #[error(transparent)]
+    Invariant(#[from] InvariantViolation),
 }
 
 /// The state of the ledger after the whole window.
@@ -181,11 +188,13 @@ impl Engine {
     }
 
     fn apply(&mut self, event: &Event) -> Result<(), ReplayError> {
+        let before = Recorded::of(&self.ledger);
         let outcome = self.try_apply(event);
         self.seen.insert(event.id.clone(), event.account.clone());
         match outcome {
-            Ok(()) => Ok(()),
+            Ok(()) => invariants::after_acceptance(&self.ledger, event, before),
             Err(Refusal::Reject(reason)) => {
+                invariants::after_rejection(&self.ledger, event, before)?;
                 self.ledger.rejections.push(Rejection {
                     event: event.id.clone(),
                     booked: event.booked,
@@ -374,7 +383,7 @@ impl Engine {
                 }
             }
         }
-        Ok(())
+        invariants::after_close(&self.ledger)
     }
 
     /// Computes each day's accrual from its final balance and posts their sum as one credit on Day 6.
