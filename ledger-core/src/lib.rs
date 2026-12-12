@@ -8,4 +8,5 @@ pub mod money;
 pub mod parse;
 pub mod policy;
 pub mod replay;
+pub mod report;
 pub mod scenario;
