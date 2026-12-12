@@ -12,3 +12,4 @@ Times are local, UTC+5.
 ## 2026-12-12
 
 - 17:26: Policy readings recorded in `AMBIGUITIES.md`: replay order, the two time axes, when fees are assessed and reassessed, fees after a reversal, the unknown and partial settlements, instalment split, interest rounding and base, the Day 6 close order, and a fee on the BHD account. Test names follow as the tests land.
+- 17:29: Policy module: the AED overdraft fee, the daily accrual rounded half-even, and the split of an amount into parts with the extra minor units first. Property tests check that the parts always sum to the total and that an accrual is never more than half a minor unit off. Five code mutations each failed their targeted test.
