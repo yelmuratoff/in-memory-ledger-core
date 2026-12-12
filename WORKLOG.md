@@ -28,3 +28,13 @@ Times are local, UTC+5.
   | history ×100 | 100,000 | 12.0 s | 0.8 s |
 
   Ten times the volume costs 67 to 94 times the replay time on the accounts axis, and 18 to 68 times on the history axis. Every balance, fee check and reversal scans the whole journal, so each check costs as much as the whole journal, not as one account's history.
+- 17:57: The journal keeps the positions of each account's postings, and balances, fee checks, reversals and the report read only that account. The replay remembers which account each event named, so a reversal finds its target without a scan and keeps its rejection order. A new journal test covers the index; the full-report test and the fixture report are byte for byte the same as before. Same runs:
+
+  | Run | Replay before | Replay after | Render before | Render after |
+  |---|---|---|---|---|
+  | accounts ×10 | 934 ms | 21 ms | 1,016 ms | 65 ms |
+  | accounts ×100 | 87.6 s | 0.40 s | 98.8 s | 3.6 s |
+  | history ×10 | 176 ms | 8 ms | 81 ms | 8 ms |
+  | history ×100 | 12.0 s | 0.48 s | 0.8 s | 70 ms |
+
+  Still superlinear: the report sums each account's holds by scanning every hold for every account and day (render ×56 from accounts ×10 to ×100), authorization and settlement scan every hold, and a balance still adds up the account's whole history from its opening balance (replay ×60 from history ×10 to ×100).
