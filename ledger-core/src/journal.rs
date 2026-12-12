@@ -9,13 +9,13 @@ use crate::ids::{AccountId, EventId};
 use crate::money::{Currency, Money, MoneyError};
 use crate::scenario::Account;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PostingKind {
     Credit,
     Debit,
     Settlement,
     Instalment { number: u32, of: u32 },
-    Reversal,
+    Reversal { of: EventId },
     OverdraftFee,
     InterestCapitalization,
 }
@@ -82,13 +82,13 @@ impl Journal {
         }
     }
 
-    pub fn currency(&self, account: &AccountId) -> Result<Currency, JournalError> {
-        Ok(self.opening(account)?.currency())
+    pub fn currency(&self, account: &AccountId) -> Option<Currency> {
+        self.openings.get(account).map(|opening| opening.currency())
     }
 
     /// Records a posting. Nothing already recorded changes.
     pub fn append(&mut self, posting: Posting) -> Result<(), JournalError> {
-        let expected = self.currency(&posting.account)?;
+        let expected = self.opening(&posting.account)?.currency();
         let found = posting.amount.currency();
         if expected != found {
             return Err(JournalError::WrongCurrency {

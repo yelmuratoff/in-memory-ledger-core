@@ -39,6 +39,7 @@ E9 reverses E7, which caused fees.
 - Options: keep the fees and flag them; keep them silently; reverse them automatically.
 - Choice: keep them, and flag every fee whose day, as known now and without that fee, is no longer negative.
 - Why: the rules give no refund policy, and each fee was correct on the facts known when it was charged. Reversing fees automatically would invent a policy. The flag hands the refund decision to a person, and it is computed from the journal, so fees need no link to the event that caused them.
+- Limit: a fee that only an earlier flagged fee caused is not flagged itself, because its day stays negative while the earlier fee stands. The reviewer starts from the earliest flagged fee.
 
 ## 6. Settlement with no authorization
 
