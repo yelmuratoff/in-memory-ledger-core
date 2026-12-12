@@ -194,6 +194,36 @@ fn instalments_with_the_right_total_but_too_few_parts_are_caught() {
 }
 
 #[test]
+fn instalments_numbered_out_of_order_or_of_another_count_are_caught() {
+    let instalments = event(
+        "I",
+        EventKind::InstalmentCredit {
+            total: aed(900),
+            instalments: NonZeroU32::new(3).unwrap(),
+        },
+    );
+    let numbered = |parts: [(u32, u32); 3]| {
+        let mut ledger = ledger();
+        let before = Recorded::of(&ledger);
+        for (number, of) in parts {
+            let kind = PostingKind::Instalment { number, of };
+            ledger
+                .journal
+                .append(posting(&instalments, kind, 300))
+                .unwrap();
+        }
+        after_acceptance(&ledger, &instalments, before)
+    };
+    let mismatch = InvariantViolation::PostingDoesNotMatchEvent {
+        event: EventId::new("I"),
+    };
+
+    assert_eq!(numbered([(1, 3), (2, 3), (3, 3)]), Ok(()));
+    assert_eq!(violation(numbered([(1, 3), (1, 3), (3, 3)])), mismatch);
+    assert_eq!(violation(numbered([(1, 4), (2, 4), (3, 4)])), mismatch);
+}
+
+#[test]
 fn a_journal_that_lost_postings_is_caught() {
     let ledger = ledger();
     let credit = event("C", EventKind::Credit { amount: aed(3_000) });
@@ -211,21 +241,40 @@ fn a_journal_that_lost_postings_is_caught() {
 }
 
 #[test]
-fn a_credit_that_also_placed_a_hold_is_caught() {
-    let mut ledger = ledger();
-    let credit = event("C", EventKind::Credit { amount: aed(3_000) });
-    let before = Recorded::of(&ledger);
-    ledger
-        .journal
-        .append(posting(&credit, PostingKind::Credit, 3_000))
-        .unwrap();
-    ledger.holds.place(hold("H", 1_000)).unwrap();
+fn a_credit_that_also_placed_or_settled_a_hold_is_caught() {
+    let credited = |change: fn(&mut Ledger)| {
+        let mut ledger = ledger();
+        ledger.holds.place(hold("H", 1_000)).unwrap();
+        let before = Recorded::of(&ledger);
+        let credit = event("C", EventKind::Credit { amount: aed(3_000) });
+        ledger
+            .journal
+            .append(posting(&credit, PostingKind::Credit, 3_000))
+            .unwrap();
+        change(&mut ledger);
+        after_acceptance(&ledger, &credit, before)
+    };
+    let wrong_hold_change = InvariantViolation::WrongHoldChange {
+        event: EventId::new("C"),
+    };
 
+    assert_eq!(credited(|_| {}), Ok(()));
     assert_eq!(
-        violation(after_acceptance(&ledger, &credit, before)),
-        InvariantViolation::WrongHoldChange {
-            event: EventId::new("C"),
-        }
+        violation(credited(|ledger| {
+            ledger.holds.place(hold("H2", 1_000)).unwrap();
+        })),
+        wrong_hold_change
+    );
+    assert_eq!(
+        violation(credited(|ledger| {
+            let closed = HoldSettlement {
+                event: EventId::new("C"),
+                day: day(2),
+                amount: aed(1_000),
+            };
+            ledger.holds.settle(&AuthId::new("H"), closed).unwrap();
+        })),
+        wrong_hold_change
     );
 }
 
@@ -368,8 +417,8 @@ fn a_settlement_passes_only_once_it_has_closed_its_hold() {
 }
 
 #[test]
-fn a_settlement_beyond_its_hold_or_on_another_account_is_caught() {
-    let settling = |held: Hold, minor: i64| {
+fn a_settlement_beyond_its_hold_on_another_account_or_day_is_caught() {
+    let settling = |held: Hold, minor: i64, on: u8| {
         let mut ledger = ledger();
         ledger.holds.place(held).unwrap();
         let settlement = event(
@@ -386,7 +435,7 @@ fn a_settlement_beyond_its_hold_or_on_another_account_is_caught() {
             .unwrap();
         let closed = HoldSettlement {
             event: EventId::new("S"),
-            day: day(2),
+            day: day(on),
             amount: aed(minor),
         };
         ledger.holds.settle(&AuthId::new("H"), closed).unwrap();
@@ -401,9 +450,10 @@ fn a_settlement_beyond_its_hold_or_on_another_account_is_caught() {
         ..hold("H", 5_000)
     };
 
-    assert_eq!(settling(hold("H", 5_000), 5_000), Ok(()));
-    assert_eq!(violation(settling(hold("H", 5_000), 5_001)), not_closed);
-    assert_eq!(violation(settling(elsewhere, 5_000)), not_closed);
+    assert_eq!(settling(hold("H", 5_000), 5_000, 2), Ok(()));
+    assert_eq!(violation(settling(hold("H", 5_000), 5_001, 2)), not_closed);
+    assert_eq!(violation(settling(elsewhere, 5_000, 2)), not_closed);
+    assert_eq!(violation(settling(hold("H", 5_000), 5_000, 3)), not_closed);
 }
 
 fn reversal_of_d() -> Event {
@@ -450,12 +500,40 @@ fn a_reversal_must_give_back_exactly_what_its_target_moved() {
             named: aed(3_000),
         }
     );
-    assert_eq!(
-        violation(reversed(PostingKind::Credit, 3_000)),
-        InvariantViolation::PostingDoesNotMatchEvent {
-            event: EventId::new("R"),
-        }
+    let mismatch = InvariantViolation::PostingDoesNotMatchEvent {
+        event: EventId::new("R"),
+    };
+    assert_eq!(violation(reversed(PostingKind::Credit, 3_000)), mismatch);
+    let of_another = PostingKind::Reversal {
+        of: EventId::new("X"),
+    };
+    assert_eq!(violation(reversed(of_another, 3_000)), mismatch);
+}
+
+#[test]
+fn a_reversal_that_shares_its_target_s_id_counts_only_the_target_s_postings() {
+    let mut ledger = ledger();
+    let debit = event("R", EventKind::Debit { amount: aed(3_000) });
+    ledger
+        .journal
+        .append(posting(&debit, PostingKind::Debit, -3_000))
+        .unwrap();
+    let reversal = event(
+        "R",
+        EventKind::Reversal {
+            target: EventId::new("R"),
+        },
     );
+    let before = Recorded::of(&ledger);
+    let kind = PostingKind::Reversal {
+        of: EventId::new("R"),
+    };
+    ledger
+        .journal
+        .append(posting(&reversal, kind, 3_000))
+        .unwrap();
+
+    assert_eq!(after_acceptance(&ledger, &reversal, before), Ok(()));
 }
 
 #[test]

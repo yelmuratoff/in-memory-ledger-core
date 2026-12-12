@@ -120,7 +120,7 @@ pub(super) fn after_acceptance(
         .journal
         .currency(&event.account)
         .ok_or_else(|| JournalError::UnknownAccount(event.account.clone()))?;
-    let expected = expected(ledger, event, currency)?;
+    let expected = expectation(ledger, event, currency)?;
     if posted.len() != expected.postings {
         return Err(InvariantViolation::WrongPostingCount {
             event: event.id.clone(),
@@ -174,7 +174,11 @@ pub(super) fn after_close(ledger: &Ledger) -> Result<(), ReplayError> {
     Ok(())
 }
 
-fn expected(ledger: &Ledger, event: &Event, currency: Currency) -> Result<Expected, ReplayError> {
+fn expectation(
+    ledger: &Ledger,
+    event: &Event,
+    currency: Currency,
+) -> Result<Expected, ReplayError> {
     Ok(match &event.kind {
         EventKind::Credit { amount } => Expected::postings(1, *amount),
         EventKind::Debit { amount } => Expected::postings(1, amount.checked_neg()?),
@@ -190,10 +194,13 @@ fn expected(ledger: &Ledger, event: &Event, currency: Currency) -> Result<Expect
             ..Expected::postings(1, amount.checked_neg()?)
         },
         EventKind::Reversal { target } => {
+            let reversal = PostingKind::Reversal { of: target.clone() };
             let originals: Vec<&Posting> = ledger
                 .journal
                 .postings_of(&event.account)
-                .filter(|posting| posting.event.as_ref() == Some(target))
+                .filter(|posting| {
+                    posting.event.as_ref() == Some(target) && posting.kind != reversal
+                })
                 .collect();
             let net = sum(originals.iter().copied(), currency)?;
             Expected::postings(originals.len(), net.checked_neg()?)
@@ -320,7 +327,9 @@ fn hold_closed_by(
     let closed_here = match ledger.holds.get(auth) {
         Some(hold) => {
             let settled_by_event = hold.settlement.as_ref().is_some_and(|settlement| {
-                settlement.event == event.id && settlement.amount == amount
+                settlement.event == event.id
+                    && settlement.amount == amount
+                    && settlement.day == event.booked
             });
             let released = hold.released()?;
             hold.account == event.account
