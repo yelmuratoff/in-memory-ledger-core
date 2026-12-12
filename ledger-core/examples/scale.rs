@@ -4,9 +4,11 @@
 //!
 //! The base stream has 100 accounts with 10 events each over the six days. `accounts` multiplies
 //! the number of accounts and `history` multiplies the events per account, so both axes reach the
-//! same total number of events. The stream is deterministic and sorted by booked day. Every ten
-//! events an account dips below zero through a back-dated debit and recovers, so each cycle
-//! charges fees and the next cycle's authorization still fits.
+//! same total number of events. The stream is deterministic and sorted by booked day. Each
+//! ten-event cycle has a back-dated debit of AED 1,900.00 and a credit of the same amount, and ends
+//! AED 630.00 up before fees, so every authorization fits. A fee is charged at most once per
+//! account and day, so on the history axis an account never has more than six fees however long
+//! its history.
 
 use std::env;
 use std::error::Error;
