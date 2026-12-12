@@ -7,7 +7,7 @@ use thiserror::Error;
 
 use crate::day::Day;
 use crate::ids::{AccountId, AuthId, EventId};
-use crate::journal::{AsOf, JournalError, PostingKind};
+use crate::journal::{AsOf, JournalError, Posting, PostingKind};
 use crate::money::{Currency, Money};
 use crate::scenario::{Event, EventKind};
 
@@ -15,9 +15,17 @@ use super::{Ledger, ReplayError};
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum InvariantViolation {
-    #[error("rejected event {event} recorded a posting or a hold")]
+    #[error("rejected event {event} recorded a posting or placed or settled a hold")]
     RejectedEventRecordedSomething { event: EventId },
-    #[error("a posting for event {event} does not carry its id, account and days")]
+    #[error("the journal lost postings while event {event} was applied")]
+    JournalShrank { event: EventId },
+    #[error("event {event} made {posted} postings, it should make {expected}")]
+    WrongPostingCount {
+        event: EventId,
+        posted: usize,
+        expected: usize,
+    },
+    #[error("a posting for event {event} does not carry its id, account, days and kind")]
     PostingDoesNotMatchEvent { event: EventId },
     #[error("event {event} moved {moved}, it names {named}")]
     WrongAmountMoved {
@@ -25,6 +33,10 @@ pub enum InvariantViolation {
         moved: Money,
         named: Money,
     },
+    #[error("event {event} placed or settled a hold it does not name")]
+    WrongHoldChange { event: EventId },
+    #[error("authorization {event} did not place its hold {auth}")]
+    AuthorizationDidNotPlaceHold { event: EventId, auth: AuthId },
     #[error("authorization {auth} left {account} with available balance {available}")]
     AuthorizationOverdrewAvailable {
         auth: AuthId,
@@ -44,6 +56,7 @@ pub enum InvariantViolation {
 pub(super) struct Recorded {
     postings: usize,
     holds: usize,
+    settled: usize,
 }
 
 impl Recorded {
@@ -51,11 +64,30 @@ impl Recorded {
         Self {
             postings: ledger.journal.postings().len(),
             holds: ledger.holds.all().len(),
+            settled: ledger.holds.settled(),
         }
     }
 }
 
-/// A rejected event recorded no posting and placed no hold.
+struct Expected {
+    postings: usize,
+    moved: Money,
+    placed: usize,
+    settled: usize,
+}
+
+impl Expected {
+    const fn postings(postings: usize, moved: Money) -> Self {
+        Self {
+            postings,
+            moved,
+            placed: 0,
+            settled: 0,
+        }
+    }
+}
+
+/// A rejected event recorded no posting, placed no hold and settled none.
 pub(super) fn after_rejection(
     ledger: &Ledger,
     event: &Event,
@@ -70,7 +102,8 @@ pub(super) fn after_rejection(
     .into())
 }
 
-/// An accepted event posted, on its own account and days, exactly the money it names.
+/// An accepted event posted, on its own account and days and under its own kind, exactly the
+/// postings and money it names, and changed only the hold it names.
 pub(super) fn after_acceptance(
     ledger: &Ledger,
     event: &Event,
@@ -80,42 +113,44 @@ pub(super) fn after_acceptance(
         .journal
         .postings()
         .get(before.postings..)
-        .unwrap_or_default();
-    let carries_the_event = posted.iter().all(|posting| {
-        posting.event.as_ref() == Some(&event.id)
-            && posting.account == event.account
-            && posting.booked == event.booked
-            && posting.value == event.value
-    });
-    if !carries_the_event {
+        .ok_or_else(|| InvariantViolation::JournalShrank {
+            event: event.id.clone(),
+        })?;
+    let currency = ledger
+        .journal
+        .currency(&event.account)
+        .ok_or_else(|| JournalError::UnknownAccount(event.account.clone()))?;
+    let expected = expected(ledger, event, currency)?;
+    if posted.len() != expected.postings {
+        return Err(InvariantViolation::WrongPostingCount {
+            event: event.id.clone(),
+            posted: posted.len(),
+            expected: expected.postings,
+        }
+        .into());
+    }
+    if !posted
+        .iter()
+        .zip(1..)
+        .all(|(posting, number)| carries(event, posting, number))
+    {
         return Err(InvariantViolation::PostingDoesNotMatchEvent {
             event: event.id.clone(),
         }
         .into());
     }
-    let currency = ledger
-        .journal
-        .currency(&event.account)
-        .ok_or_else(|| JournalError::UnknownAccount(event.account.clone()))?;
-    let moved = posted
-        .iter()
-        .try_fold(Money::zero(currency), |total, posting| {
-            total.checked_add(posting.amount)
-        })?;
+    moved_exactly(event, sum(posted, currency)?, expected.moved)?;
     match &event.kind {
-        EventKind::Credit { amount } => moved_exactly(event, moved, *amount),
-        EventKind::Debit { amount } => moved_exactly(event, moved, amount.checked_neg()?),
-        EventKind::InstalmentCredit { total, .. } => moved_exactly(event, moved, *total),
-        EventKind::Authorization { auth, .. } => {
-            moved_exactly(event, moved, Money::zero(currency))?;
-            available_not_overdrawn(ledger, event, auth)
+        EventKind::Authorization { auth, amount } => {
+            hold_placed_by(ledger, event, auth, *amount)?;
+            available_not_overdrawn(ledger, event, auth)?;
         }
-        EventKind::Settlement { auth, amount } => {
-            moved_exactly(event, moved, amount.checked_neg()?)?;
-            hold_closed_by(ledger, event, auth, *amount)
+        EventKind::Settlement { auth, amount } => hold_closed_by(ledger, event, auth, *amount)?,
+        EventKind::Reversal { target } => target_nets_to_zero(ledger, event, target, currency)?,
+        EventKind::Credit { .. } | EventKind::Debit { .. } | EventKind::InstalmentCredit { .. } => {
         }
-        EventKind::Reversal { target } => target_nets_to_zero(ledger, event, target, currency),
     }
+    holds_changed_as_expected(ledger, event, before, &expected)
 }
 
 /// No account carries two overdraft fees for the same value day.
@@ -139,6 +174,63 @@ pub(super) fn after_close(ledger: &Ledger) -> Result<(), ReplayError> {
     Ok(())
 }
 
+fn expected(ledger: &Ledger, event: &Event, currency: Currency) -> Result<Expected, ReplayError> {
+    Ok(match &event.kind {
+        EventKind::Credit { amount } => Expected::postings(1, *amount),
+        EventKind::Debit { amount } => Expected::postings(1, amount.checked_neg()?),
+        EventKind::InstalmentCredit { total, instalments } => {
+            Expected::postings((1..=instalments.get()).count(), *total)
+        }
+        EventKind::Authorization { .. } => Expected {
+            placed: 1,
+            ..Expected::postings(0, Money::zero(currency))
+        },
+        EventKind::Settlement { amount, .. } => Expected {
+            settled: 1,
+            ..Expected::postings(1, amount.checked_neg()?)
+        },
+        EventKind::Reversal { target } => {
+            let originals: Vec<&Posting> = ledger
+                .journal
+                .postings_of(&event.account)
+                .filter(|posting| posting.event.as_ref() == Some(target))
+                .collect();
+            let net = sum(originals.iter().copied(), currency)?;
+            Expected::postings(originals.len(), net.checked_neg()?)
+        }
+    })
+}
+
+fn carries(event: &Event, posting: &Posting, number: u32) -> bool {
+    let kind = match &event.kind {
+        EventKind::Credit { .. } => PostingKind::Credit,
+        EventKind::Debit { .. } => PostingKind::Debit,
+        EventKind::Settlement { .. } => PostingKind::Settlement,
+        EventKind::InstalmentCredit { instalments, .. } => PostingKind::Instalment {
+            number,
+            of: instalments.get(),
+        },
+        EventKind::Reversal { target } => PostingKind::Reversal { of: target.clone() },
+        EventKind::Authorization { .. } => return false,
+    };
+    posting.event.as_ref() == Some(&event.id)
+        && posting.account == event.account
+        && posting.booked == event.booked
+        && posting.value == event.value
+        && posting.kind == kind
+}
+
+fn sum<'a>(
+    postings: impl IntoIterator<Item = &'a Posting>,
+    currency: Currency,
+) -> Result<Money, ReplayError> {
+    Ok(postings
+        .into_iter()
+        .try_fold(Money::zero(currency), |total, posting| {
+            total.checked_add(posting.amount)
+        })?)
+}
+
 fn moved_exactly(event: &Event, moved: Money, named: Money) -> Result<(), ReplayError> {
     if moved == named {
         return Ok(());
@@ -147,6 +239,47 @@ fn moved_exactly(event: &Event, moved: Money, named: Money) -> Result<(), Replay
         event: event.id.clone(),
         moved,
         named,
+    }
+    .into())
+}
+
+fn holds_changed_as_expected(
+    ledger: &Ledger,
+    event: &Event,
+    before: Recorded,
+    expected: &Expected,
+) -> Result<(), ReplayError> {
+    let now = Recorded::of(ledger);
+    if before.holds.checked_add(expected.placed) == Some(now.holds)
+        && before.settled.checked_add(expected.settled) == Some(now.settled)
+    {
+        return Ok(());
+    }
+    Err(InvariantViolation::WrongHoldChange {
+        event: event.id.clone(),
+    }
+    .into())
+}
+
+fn hold_placed_by(
+    ledger: &Ledger,
+    event: &Event,
+    auth: &AuthId,
+    amount: Money,
+) -> Result<(), ReplayError> {
+    let placed_here = ledger.holds.get(auth).is_some_and(|hold| {
+        hold.event == event.id
+            && hold.account == event.account
+            && hold.amount == amount
+            && hold.placed == event.booked
+            && hold.is_open()
+    });
+    if placed_here {
+        return Ok(());
+    }
+    Err(InvariantViolation::AuthorizationDidNotPlaceHold {
+        event: event.id.clone(),
+        auth: auth.clone(),
     }
     .into())
 }
@@ -190,7 +323,9 @@ fn hold_closed_by(
                 settlement.event == event.id && settlement.amount == amount
             });
             let released = hold.released()?;
-            settled_by_event && released.is_some_and(|rest| !rest.is_negative())
+            hold.account == event.account
+                && settled_by_event
+                && released.is_some_and(|rest| !rest.is_negative())
         }
         None => false,
     };
@@ -211,13 +346,13 @@ fn target_nets_to_zero(
     currency: Currency,
 ) -> Result<(), ReplayError> {
     let reversal = PostingKind::Reversal { of: target.clone() };
-    let net = ledger
-        .journal
-        .postings_of(&event.account)
-        .filter(|posting| posting.event.as_ref() == Some(target) || posting.kind == reversal)
-        .try_fold(Money::zero(currency), |total, posting| {
-            total.checked_add(posting.amount)
-        })?;
+    let net = sum(
+        ledger
+            .journal
+            .postings_of(&event.account)
+            .filter(|posting| posting.event.as_ref() == Some(target) || posting.kind == reversal),
+        currency,
+    )?;
     if net.minor() == 0 {
         return Ok(());
     }

@@ -147,22 +147,129 @@ fn a_posting_on_another_value_day_than_its_event_is_caught() {
 }
 
 #[test]
-fn a_rejected_event_passes_only_if_it_recorded_nothing() {
+fn a_posting_of_another_kind_than_its_event_is_caught() {
     let mut ledger = ledger();
-    let debit = event("D", EventKind::Debit { amount: aed(3_000) });
+    let credit = event("C", EventKind::Credit { amount: aed(3_000) });
     let before = Recorded::of(&ledger);
-    assert_eq!(after_rejection(&ledger, &debit, before), Ok(()));
-
     ledger
         .journal
-        .append(posting(&debit, PostingKind::Debit, -3_000))
+        .append(posting(&credit, PostingKind::Debit, 3_000))
         .unwrap();
 
     assert_eq!(
-        violation(after_rejection(&ledger, &debit, before)),
-        InvariantViolation::RejectedEventRecordedSomething {
-            event: EventId::new("D"),
+        violation(after_acceptance(&ledger, &credit, before)),
+        InvariantViolation::PostingDoesNotMatchEvent {
+            event: EventId::new("C"),
         }
+    );
+}
+
+#[test]
+fn instalments_with_the_right_total_but_too_few_parts_are_caught() {
+    let mut ledger = ledger();
+    let instalments = event(
+        "I",
+        EventKind::InstalmentCredit {
+            total: aed(1_000),
+            instalments: NonZeroU32::new(3).unwrap(),
+        },
+    );
+    let before = Recorded::of(&ledger);
+    for (number, minor) in [(1, 500), (2, 500)] {
+        let kind = PostingKind::Instalment { number, of: 3 };
+        ledger
+            .journal
+            .append(posting(&instalments, kind, minor))
+            .unwrap();
+    }
+
+    assert_eq!(
+        violation(after_acceptance(&ledger, &instalments, before)),
+        InvariantViolation::WrongPostingCount {
+            event: EventId::new("I"),
+            posted: 2,
+            expected: 3,
+        }
+    );
+}
+
+#[test]
+fn a_journal_that_lost_postings_is_caught() {
+    let ledger = ledger();
+    let credit = event("C", EventKind::Credit { amount: aed(3_000) });
+    let before = Recorded {
+        postings: 1,
+        ..Recorded::of(&ledger)
+    };
+
+    assert_eq!(
+        violation(after_acceptance(&ledger, &credit, before)),
+        InvariantViolation::JournalShrank {
+            event: EventId::new("C"),
+        }
+    );
+}
+
+#[test]
+fn a_credit_that_also_placed_a_hold_is_caught() {
+    let mut ledger = ledger();
+    let credit = event("C", EventKind::Credit { amount: aed(3_000) });
+    let before = Recorded::of(&ledger);
+    ledger
+        .journal
+        .append(posting(&credit, PostingKind::Credit, 3_000))
+        .unwrap();
+    ledger.holds.place(hold("H", 1_000)).unwrap();
+
+    assert_eq!(
+        violation(after_acceptance(&ledger, &credit, before)),
+        InvariantViolation::WrongHoldChange {
+            event: EventId::new("C"),
+        }
+    );
+}
+
+#[test]
+fn a_rejected_event_passes_only_if_it_recorded_nothing() {
+    let debit = event("D", EventKind::Debit { amount: aed(3_000) });
+    let rejected = |change: fn(&mut Ledger)| {
+        let mut ledger = ledger();
+        ledger.holds.place(hold("H", 1_000)).unwrap();
+        let before = Recorded::of(&ledger);
+        change(&mut ledger);
+        after_rejection(&ledger, &debit, before)
+    };
+    let recorded_something = InvariantViolation::RejectedEventRecordedSomething {
+        event: EventId::new("D"),
+    };
+
+    assert_eq!(rejected(|_| {}), Ok(()));
+    assert_eq!(
+        violation(rejected(|ledger| {
+            let debit = event("D", EventKind::Debit { amount: aed(3_000) });
+            ledger
+                .journal
+                .append(posting(&debit, PostingKind::Debit, -3_000))
+                .unwrap();
+        })),
+        recorded_something
+    );
+    assert_eq!(
+        violation(rejected(|ledger| {
+            ledger.holds.place(hold("H2", 1_000)).unwrap();
+        })),
+        recorded_something
+    );
+    assert_eq!(
+        violation(rejected(|ledger| {
+            let closed = HoldSettlement {
+                event: EventId::new("D"),
+                day: day(2),
+                amount: aed(1_000),
+            };
+            ledger.holds.settle(&AuthId::new("H"), closed).unwrap();
+        })),
+        recorded_something
     );
 }
 
@@ -196,6 +303,34 @@ fn an_authorization_may_use_the_whole_available_balance_but_not_more() {
             available: aed(-1),
         }
     );
+}
+
+#[test]
+fn an_authorization_that_placed_no_hold_or_another_hold_is_caught() {
+    let authorization = event(
+        "AUTH",
+        EventKind::Authorization {
+            auth: AuthId::new("H"),
+            amount: aed(5_000),
+        },
+    );
+    let placing = |placed: Option<Hold>| {
+        let mut ledger = ledger();
+        let before = Recorded::of(&ledger);
+        if let Some(hold) = placed {
+            ledger.holds.place(hold).unwrap();
+        }
+        after_acceptance(&ledger, &authorization, before)
+    };
+    let not_placed = InvariantViolation::AuthorizationDidNotPlaceHold {
+        event: EventId::new("AUTH"),
+        auth: AuthId::new("H"),
+    };
+
+    assert_eq!(placing(Some(hold("H", 5_000))), Ok(()));
+    assert_eq!(violation(placing(None)), not_placed);
+    assert_eq!(violation(placing(Some(hold("H", 4_000)))), not_placed);
+    assert_eq!(violation(placing(Some(hold("OTHER", 5_000)))), not_placed);
 }
 
 #[test]
@@ -233,46 +368,153 @@ fn a_settlement_passes_only_once_it_has_closed_its_hold() {
 }
 
 #[test]
-fn a_reversal_passes_only_if_its_target_nets_to_zero() {
-    let reversed_by = |minor| {
+fn a_settlement_beyond_its_hold_or_on_another_account_is_caught() {
+    let settling = |held: Hold, minor: i64| {
         let mut ledger = ledger();
-        let debit = event("D", EventKind::Debit { amount: aed(3_000) });
-        ledger
-            .journal
-            .append(posting(&debit, PostingKind::Debit, -3_000))
-            .unwrap();
-        let reversal = event(
-            "R",
-            EventKind::Reversal {
-                target: EventId::new("D"),
+        ledger.holds.place(held).unwrap();
+        let settlement = event(
+            "S",
+            EventKind::Settlement {
+                auth: AuthId::new("H"),
+                amount: aed(minor),
             },
         );
         let before = Recorded::of(&ledger);
-        let kind = PostingKind::Reversal {
-            of: EventId::new("D"),
-        };
         ledger
             .journal
-            .append(posting(&reversal, kind, minor))
+            .append(posting(&settlement, PostingKind::Settlement, -minor))
             .unwrap();
-        after_acceptance(&ledger, &reversal, before)
+        let closed = HoldSettlement {
+            event: EventId::new("S"),
+            day: day(2),
+            amount: aed(minor),
+        };
+        ledger.holds.settle(&AuthId::new("H"), closed).unwrap();
+        after_acceptance(&ledger, &settlement, before)
+    };
+    let not_closed = InvariantViolation::SettlementDidNotCloseHold {
+        event: EventId::new("S"),
+        auth: AuthId::new("H"),
+    };
+    let elsewhere = Hold {
+        account: AccountId::new("B"),
+        ..hold("H", 5_000)
     };
 
-    assert_eq!(reversed_by(3_000), Ok(()));
+    assert_eq!(settling(hold("H", 5_000), 5_000), Ok(()));
+    assert_eq!(violation(settling(hold("H", 5_000), 5_001)), not_closed);
+    assert_eq!(violation(settling(elsewhere, 5_000)), not_closed);
+}
+
+fn reversal_of_d() -> Event {
+    event(
+        "R",
+        EventKind::Reversal {
+            target: EventId::new("D"),
+        },
+    )
+}
+
+/// Account A with debit D of AED 30.00 already posted.
+fn debited() -> Ledger {
+    let mut ledger = ledger();
+    let debit = event("D", EventKind::Debit { amount: aed(3_000) });
+    ledger
+        .journal
+        .append(posting(&debit, PostingKind::Debit, -3_000))
+        .unwrap();
+    ledger
+}
+
+#[test]
+fn a_reversal_must_give_back_exactly_what_its_target_moved() {
+    let reversed = |kind: PostingKind, minor| {
+        let mut ledger = debited();
+        let before = Recorded::of(&ledger);
+        ledger
+            .journal
+            .append(posting(&reversal_of_d(), kind, minor))
+            .unwrap();
+        after_acceptance(&ledger, &reversal_of_d(), before)
+    };
+    let of_d = || PostingKind::Reversal {
+        of: EventId::new("D"),
+    };
+
+    assert_eq!(reversed(of_d(), 3_000), Ok(()));
     assert_eq!(
-        violation(reversed_by(2_000)),
+        violation(reversed(of_d(), 2_000)),
+        InvariantViolation::WrongAmountMoved {
+            event: EventId::new("R"),
+            moved: aed(2_000),
+            named: aed(3_000),
+        }
+    );
+    assert_eq!(
+        violation(reversed(PostingKind::Credit, 3_000)),
+        InvariantViolation::PostingDoesNotMatchEvent {
+            event: EventId::new("R"),
+        }
+    );
+}
+
+#[test]
+fn a_second_reversal_of_the_same_target_is_caught() {
+    let mut ledger = debited();
+    let of_d = PostingKind::Reversal {
+        of: EventId::new("D"),
+    };
+    let first = event(
+        "R1",
+        EventKind::Reversal {
+            target: EventId::new("D"),
+        },
+    );
+    ledger
+        .journal
+        .append(posting(&first, of_d.clone(), 3_000))
+        .unwrap();
+    let before = Recorded::of(&ledger);
+    ledger
+        .journal
+        .append(posting(&reversal_of_d(), of_d, 3_000))
+        .unwrap();
+
+    assert_eq!(
+        violation(after_acceptance(&ledger, &reversal_of_d(), before)),
         InvariantViolation::ReversalLeftResidue {
             target: EventId::new("D"),
-            net: aed(-1_000),
+            net: aed(3_000),
         }
     );
 }
 
 #[test]
 fn a_second_fee_for_the_same_day_is_caught_at_the_close() {
-    let mut ledger = ledger();
+    let accounts = vec![
+        Account {
+            id: AccountId::new("A"),
+            currency: Currency::Aed,
+            opening: aed(10_000),
+        },
+        Account {
+            id: AccountId::new("B"),
+            currency: Currency::Aed,
+            opening: aed(10_000),
+        },
+    ];
+    let mut ledger = Ledger {
+        journal: Journal::new(&accounts),
+        accounts,
+        ..ledger()
+    };
     ledger.journal.append(fee(1)).unwrap();
     ledger.journal.append(fee(2)).unwrap();
+    let same_day_elsewhere = Posting {
+        account: AccountId::new("B"),
+        ..fee(1)
+    };
+    ledger.journal.append(same_day_elsewhere).unwrap();
     assert_eq!(after_close(&ledger), Ok(()));
 
     ledger.journal.append(fee(1)).unwrap();

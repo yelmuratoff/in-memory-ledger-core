@@ -64,12 +64,18 @@ pub struct Holds {
     holds: Vec<Hold>,
     by_auth: BTreeMap<AuthId, usize>,
     by_account: BTreeMap<AccountId, Vec<usize>>,
+    settled: usize,
 }
 
 impl Holds {
     /// Every hold in the order it was placed.
     pub fn all(&self) -> &[Hold] {
         &self.holds
+    }
+
+    /// How many holds a settlement has closed.
+    pub const fn settled(&self) -> usize {
+        self.settled
     }
 
     pub fn get(&self, auth: &AuthId) -> Option<&Hold> {
@@ -112,6 +118,7 @@ impl Holds {
             return Err(HoldsError::AlreadySettled(auth.clone()));
         }
         hold.settlement = Some(settlement);
+        self.settled = self.settled.saturating_add(1);
         Ok(())
     }
 }
@@ -226,11 +233,14 @@ mod tests {
     fn settling_closes_the_hold_once_and_only_for_a_known_authorization() {
         let mut holds = Holds::default();
         holds.place(open_hold("H1", "A")).unwrap();
+        holds.place(open_hold("H2", "A")).unwrap();
+        assert_eq!(holds.settled(), 0);
 
         holds.settle(&AuthId::new("H1"), settlement()).unwrap();
 
         let settled = holds.get(&AuthId::new("H1")).unwrap();
         assert_eq!(settled.settlement, Some(settlement()));
+        assert_eq!(holds.settled(), 1);
         assert_eq!(
             holds.settle(&AuthId::new("H1"), settlement()),
             Err(HoldsError::AlreadySettled(AuthId::new("H1")))
@@ -239,5 +249,6 @@ mod tests {
             holds.settle(&AuthId::new("H9"), settlement()),
             Err(HoldsError::UnknownAuthorization(AuthId::new("H9")))
         );
+        assert_eq!(holds.settled(), 1);
     }
 }

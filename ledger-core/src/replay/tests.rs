@@ -434,3 +434,32 @@ mod interest {
         assert_eq!(credit.amount, aed("2.40"));
     }
 }
+
+mod invariant_checks {
+    use super::*;
+
+    #[test]
+    fn a_close_stops_on_a_ledger_that_already_has_two_fees_for_one_day() {
+        let scenario = parse("ACCOUNT A AED 100.00").unwrap();
+        let mut engine = Engine::new(&scenario.accounts);
+        for _ in 0..2 {
+            let fee = Posting {
+                event: None,
+                account: AccountId::new("A"),
+                booked: day(1),
+                value: day(1),
+                kind: PostingKind::OverdraftFee,
+                amount: aed("-25.00"),
+            };
+            engine.ledger.journal.append(fee).unwrap();
+        }
+
+        assert_eq!(
+            engine.close(day(1)),
+            Err(ReplayError::Invariant(InvariantViolation::DuplicateFee {
+                account: AccountId::new("A"),
+                day: day(1),
+            }))
+        );
+    }
+}
