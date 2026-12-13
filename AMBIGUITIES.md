@@ -34,7 +34,7 @@ E7 and E9 carry a value date (Day 2) earlier than the day they are booked (Day 5
 - Options: at the close of each booked day; immediately when a back-dated entry arrives.
 - Choice: at the close of each booked day. One close process walks every day up to the current one, oldest first, and posts the fees that are due.
 - Why: fees come from one place, and the order of events inside a day cannot change how many fees are charged. The rule itself is about the closing balance. A consequence is that an authorization later on the same day as a back-dated debit (E8 after E7) sees the debit but not the fees it will cause.
-- Tests: `a_back_dated_debit_charges_the_past_days_when_it_is_booked` and `a_late_event_keeps_its_booked_day_and_is_charged_at_the_next_close` (`src/replay/tests.rs`). The E8 consequence has no test of its own.
+- Tests: `a_back_dated_debit_charges_the_past_days_when_it_is_booked` and `a_late_event_keeps_its_booked_day_and_is_charged_at_the_next_close` (`src/replay/tests.rs`). `criterion_5_holds_a_hold_lowers_the_available_balance_but_not_the_ledger_balance` (`tests/acceptance.rs`) pins the E8 consequence: E8 sees an available balance of AED -155.00, which counts E7 and no fee.
 
 ## 5. Fees after a reversal
 
@@ -66,10 +66,10 @@ Auth-A holds AED 200.00 and settles for AED 185.00.
 
 ## 8. Authorization still open at the end of the window
 
-Auth-B is never settled.
+Auth-B is never settled, but it never holds anything either: E8 is declined on Day 5 because the available balance is AED -155.00 (§4).
 
-- Choice: Auth-B shows as an active hold on every day from Day 5. What happens after the window (expiry, release) is outside the model and is covered in the architecture document.
-- Tests: `an_unsettled_hold_is_active_from_the_day_it_is_placed` (`src/holds.rs`), `a_hold_reduces_the_available_balance_but_not_the_ledger_balance` (`src/replay/tests.rs`), `an_authorization_appears_from_the_day_it_is_placed` (`src/report/tests.rs`).
+- Choice: an approved authorization that is never settled shows as an active hold on every day from the day it is placed. A declined one, like Auth-B, places no hold and is listed under authorizations as declined from the day of the decline. What happens after the window (expiry, release) is outside the model and is covered in the architecture document.
+- Tests: `an_unsettled_hold_is_active_from_the_day_it_is_placed` (`src/holds.rs`), `a_hold_reduces_the_available_balance_but_not_the_ledger_balance` (`src/replay/tests.rs`), `an_authorization_appears_from_the_day_it_is_placed` and `a_declined_authorization_appears_from_the_day_it_is_declined` (`src/report/tests.rs`), `criterion_5_holds_a_hold_lowers_the_available_balance_but_not_the_ledger_balance` (`tests/acceptance.rs`).
 
 ## 9. Splitting E10 into three equal instalments
 
