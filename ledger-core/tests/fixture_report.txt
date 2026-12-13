@@ -1,0 +1,147 @@
+Day 1
+  ACC-001 (AED)
+    closing ledger balance: AED 250.00
+    as known at end: AED 250.00
+    available at close: AED 250.00
+    entries booked:
+      E1 credit AED 1200.00, value Day 1
+      E2 debit AED -950.00, value Day 1
+    fees assessed: none
+    authorizations: none
+  ACC-002 (BHD)
+    closing ledger balance: BHD 0.000
+    as known at end: BHD 0.000
+    available at close: BHD 0.000
+    entries booked: none
+    fees assessed: none
+    authorizations: none
+  errors: none
+
+Day 2
+  ACC-001 (AED)
+    closing ledger balance: AED 250.00
+    as known at end: AED 225.00 (restated by later entries)
+    available at close: AED 50.00
+    entries booked: none
+    fees assessed: none
+    authorizations:
+      Auth-A AED 200.00 held since Day 2
+  ACC-002 (BHD)
+    closing ledger balance: BHD 0.000
+    as known at end: BHD 0.000
+    available at close: BHD 0.000
+    entries booked: none
+    fees assessed: none
+    authorizations: none
+  errors: none
+
+Day 3
+  ACC-001 (AED)
+    closing ledger balance: AED 650.00
+    as known at end: AED 625.00 (restated by later entries)
+    available at close: AED 450.00
+    entries booked:
+      E4 credit AED 400.00, value Day 3
+    fees assessed: none
+    authorizations:
+      Auth-A AED 200.00 held since Day 2
+  ACC-002 (BHD)
+    closing ledger balance: BHD 0.000
+    as known at end: BHD 0.000
+    available at close: BHD 0.000
+    entries booked: none
+    fees assessed: none
+    authorizations: none
+  errors: none
+
+Day 4
+  ACC-001 (AED)
+    closing ledger balance: AED 465.00
+    as known at end: AED 415.00 (restated by later entries)
+    available at close: AED 465.00
+    entries booked:
+      E5 settlement AED -185.00, value Day 4
+    fees assessed: none
+    authorizations:
+      Auth-A settled AED 185.00 on Day 4, AED 15.00 of the AED 200.00 hold released
+  ACC-002 (BHD)
+    closing ledger balance: BHD 0.000
+    as known at end: BHD 0.000
+    available at close: BHD 0.000
+    entries booked: none
+    fees assessed: none
+    authorizations: none
+  errors:
+    E6 rejected: unknown authorization
+
+Day 5
+  ACC-001 (AED)
+    closing ledger balance: AED -230.00
+    as known at end: AED 390.00 (restated by later entries)
+    available at close: AED -230.00
+    entries booked:
+      E7 debit AED -620.00, value Day 2
+    fees assessed:
+      AED 25.00 for Day 2
+      AED 25.00 for Day 4
+      AED 25.00 for Day 5
+    authorizations:
+      Auth-A settled AED 185.00 on Day 4, AED 15.00 of the AED 200.00 hold released
+      Auth-B AED 90.00 declined on Day 5
+  ACC-002 (BHD)
+    closing ledger balance: BHD 10.000
+    as known at end: BHD 10.000
+    available at close: BHD 10.000
+    entries booked:
+      E10 instalment 1/3 BHD 3.334, value Day 5
+      E10 instalment 2/3 BHD 3.333, value Day 5
+      E10 instalment 3/3 BHD 3.333, value Day 5
+    fees assessed: none
+    authorizations: none
+  errors:
+    E8 rejected: available balance AED -155.00 does not cover the hold
+
+Day 6
+  ACC-001 (AED)
+    closing ledger balance: AED 390.93
+    as known at end: AED 390.93
+    available at close: AED 390.93
+    entries booked:
+      E9 reversal of E7 AED 620.00, value Day 2
+      interest capitalization AED 0.93, value Day 6
+    fees assessed: none
+    authorizations:
+      Auth-A settled AED 185.00 on Day 4, AED 15.00 of the AED 200.00 hold released
+      Auth-B AED 90.00 declined on Day 5
+  ACC-002 (BHD)
+    closing ledger balance: BHD 10.008
+    as known at end: BHD 10.008
+    available at close: BHD 10.008
+    entries booked:
+      interest capitalization BHD 0.008, value Day 6
+    fees assessed: none
+    authorizations: none
+  errors: none
+
+Interest, 0.04% a day on each day's final balance
+  ACC-001 (AED)
+    Day 1: AED 0.10 on AED 250.00
+    Day 2: AED 0.09 on AED 225.00
+    Day 3: AED 0.25 on AED 625.00
+    Day 4: AED 0.17 on AED 415.00
+    Day 5: AED 0.16 on AED 390.00
+    Day 6: AED 0.16 on AED 390.00
+    capitalized on Day 6: AED 0.93
+  ACC-002 (BHD)
+    Day 1: BHD 0.000 on BHD 0.000
+    Day 2: BHD 0.000 on BHD 0.000
+    Day 3: BHD 0.000 on BHD 0.000
+    Day 4: BHD 0.000 on BHD 0.000
+    Day 5: BHD 0.004 on BHD 10.000
+    Day 6: BHD 0.004 on BHD 10.000
+    capitalized on Day 6: BHD 0.008
+
+Fees to review for refund, their day is no longer negative without them:
+  ACC-001 fee AED 25.00 for Day 2, booked Day 5
+  ACC-001 fee AED 25.00 for Day 4, booked Day 5
+  ACC-001 fee AED 25.00 for Day 5, booked Day 5

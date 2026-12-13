@@ -13,6 +13,12 @@ fn sorting_the_stream_by_booked_day_gives_the_same_report() {
 }
 
 #[test]
+fn the_fixture_report_matches_the_golden_copy() {
+    let report = render(&replay(&Scenario::fixture().unwrap()).unwrap()).unwrap();
+    assert_eq!(report, include_str!("fixture_report.txt"));
+}
+
+#[test]
 fn replaying_twice_gives_the_same_report() {
     let report = || render(&replay(&Scenario::fixture().unwrap()).unwrap()).unwrap();
     assert_eq!(report(), report());
