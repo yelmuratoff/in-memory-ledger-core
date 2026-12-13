@@ -44,7 +44,7 @@ E9 reverses E7, which caused fees.
 - Choice: keep them, and flag every fee whose day, as known now and without that fee, is no longer negative.
 - Why: the rules give no refund policy, and each fee was correct on the facts known when it was charged. Reversing fees automatically would invent a policy. The flag hands the refund decision to a person, and it is computed from the journal, so fees need no link to the event that caused them.
 - Limit: a fee that only an earlier flagged fee caused is not flagged itself, because its day stays negative while the earlier fee stands. The reviewer starts from the earliest flagged fee.
-- Tests: `fees_stay_after_a_reversal_and_are_flagged_for_review` and `a_fee_is_judged_by_its_day_without_the_fee_itself` (`src/replay/tests.rs`), `lists_fees_whose_day_is_no_longer_negative_without_them` (`src/report/tests.rs`).
+- Tests: `fees_stay_after_a_reversal_and_are_flagged_for_review` and `a_fee_is_judged_by_its_day_without_the_fee_itself` (`src/replay/tests.rs`), `lists_fees_whose_day_is_no_longer_negative_without_them` (`src/report/tests.rs`). The deliberately failing `fees_caused_only_by_a_reversed_debit_are_refunded` (`tests/design_gap.rs`) shows what this choice costs the customer.
 
 ## 6. Settlement with no authorization
 
