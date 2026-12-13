@@ -16,7 +16,7 @@ header-includes: |
 \begin{center}{\Large\bfseries In-Memory Account Ledger Core: Architecture and Trade-offs}\end{center}
 ```
 
-Every number below comes from this repository. The scale figures come from `cargo run --release --example scale -- <accounts|history> <factor>`, a deterministic stream of 100 accounts with 10 events each, multiplied either in accounts or in events per account, run single-threaded in a release build on one laptop. `WORKLOG.md` has the raw runs.
+Every measurement below comes from this repository. The scale figures come from `cargo run --release --example scale -- <accounts|history> <factor>`, a deterministic stream of 100 accounts with 10 events each, multiplied either in accounts or in events per account, run single-threaded in a release build on one laptop. `WORKLOG.md` has the raw runs.
 
 # 1. Append-only at scale
 
@@ -29,18 +29,18 @@ What broke first was my own read path. A balance was a fold over the whole journ
 | history ×10 | 10,000 | 176 ms | 7 ms | 81 ms | 5 ms |
 | history ×100 | 100,000 | 12.0 s | 216 ms | 0.8 s | 40 ms |
 
-The replay figures after the change include the invariant checks that run after every event and every close. On the accounts axis both now grow about as fast as the input or slower. Replay on the history axis grows 31 times for ten times the events per account. Peak memory is 80 MiB at accounts ×100, of which 24 MB is the report string, and 53 MiB at history ×100.
+The replay figures after the change include the invariant checks that run after every event and every close. On the accounts axis both now grow about as fast as the input or slower. Replay on the history axis grows 31 times for ten times the events per account. Peak memory is 80 MiB at accounts ×100, of which 23 MiB is the report text, and 53 MiB at history ×100.
 
 State still grows without bound in four places, listed in the order they will hurt:
 
 1. *The close looks back to Day 1.* Any back-dated entry can turn any earlier day negative, so every close re-checks every day since the window opened, and each check folds the account's history. Over six days that is harmless. In production the window is the life of the account, and the close of day N does N checks per account, each over a history that also grows with N.
 2. *Each account's history.* Append-only is a rule, so the history only grows, and a balance is recomputed from the opening balance. The history axis shows it: replay went from 7 ms to 216 ms for ten times the events per account.
 3. *Closed holds.* A settled hold stays in its account's list, and each authorization walks that list to sum what is still held, so an account pays for every authorization it ever had.
-4. *Seen event ids.* Duplicate detection keeps every event id forever.
+4. *Seen event ids.* The replay keeps every event id with its account so that a reversal can find its target, and nothing removes one.
 
 The cheapest structural change that defers this is a balance snapshot at each close, and the two time axes make it safe. Once day D has closed, every balance "as known at the close of D" is final, because any later posting carries a booked day after D. So the close can store, per account, the balance of each value day as known at that close. A later balance is that snapshot plus the postings booked since, which are only today's postings and the late ones. The same bookkeeping tells the close where to start: the earliest value day touched by a posting booked since the last close. Days before it cannot have changed, so the look-back shrinks from the whole history to the reach of the latest back-dated entry. The snapshot is a derived view, not a mutation, so the journal stays append-only, and the test for it is cheap: a property test that snapshot plus delta always equals the full fold.
 
-The per-account indexes are built and measured; the snapshot is not built. I would build it before the window grows past a few weeks, then keep a running total of each account's open holds and bound duplicate detection by an idempotency window. The per-account index is also the natural partition key once the journal leaves a single process.
+The per-account indexes are built and measured; the snapshot is not built. I would build it before the window grows past a few weeks, then keep a running total of each account's open holds and bound the event-id map by a reversal and idempotency window. The per-account index is also the natural partition key once the journal leaves a single process.
 
 # 2. Value-dated entries in production
 
@@ -58,11 +58,11 @@ I found no CBUAE rule on value dating itself. A full-text search of the CBUAE Ru
 - *Errors.* When the bank's own error or omission costs a customer money, every affected customer is corrected, the refund is paid immediately without a claim, each customer is told within 10 business days, and a system-wide error is reported to the CBUAE at once [C2, 5.1.1.38-5.1.1.42]. A back-valued correction of the bank's own posting falls under this. Whether a fee left without grounds by a merchant's reversal is the bank's error is a question for compliance, which is why the model flags such fees rather than refunding or ignoring them.
 - *Fees.* Every fee must be disclosed with its calculation method [C1, 2.1.1.37-2.1.1.38], and a new fee needs CBUAE approval [C2, 5.1.1.22]. An overdraft fee caused by a debit booked days after its value date is a fee the customer could not see coming. Whether it is fair to charge it is a question I would put to compliance before launch.
 - *Complaints.* Acknowledged within 2 business days, answered within 30 [C3, 8.1.2.5, 8.1.3.7], with escalation to Sanadak, the CBUAE's ombudsman unit [C6]. A dispute about a restated day has to be answered with both balances, as known then and as known now, inside that window.
-- *Records.* Transaction records are kept at least five years, organised so that individual transactions can be reconstructed [C4, Art. 25]. An append-only journal with both dates on every posting meets this directly; a balance overwritten in place would not.
+- *Records.* Transaction records are kept at least five years, organized so that individual transactions can be reconstructed [C4, Art. 25]. An append-only journal with both dates on every posting meets this directly; a balance overwritten in place would not.
 - *Reporting.* Erroneous data in a regulatory return is fined AED 50,000 per violation [C5, Art. 8]. Whether a restated past balance forces a return already filed to be resubmitted is something I could not settle from the text.
 - *Islamic products.* For Shari'ah-compliant financing, a late-payment charge must be based on administrative cost, go to charity, and carry no remuneration for the bank [C1, 2.1.3.12]. That clause is about financing, not current accounts, so whether a flat overdraft fee booked as income fits an Islamic current account at all is for the Shari'ah committee.
 
-Before going live I would add a gate on back-valued entries. Any entry whose value date is earlier than its booked date carries a reason code. One that reaches a day already closed, or changes a fee or profit already posted, also needs a second approver, and the close publishes a restatement record for it the same day: the account, the days whose balance changed, and the fee and profit differences. That record feeds the refund decision and its 10-day notice, the complaint answer, and the check on filed returns. The ledger already computes everything the record needs, because it keeps both axes; what is missing is the gate and the owner.
+Before going live I would add a gate on back-valued entries. Any entry whose value date is earlier than its booked date carries a reason code. One that reaches a day already closed, or changes a fee or profit already posted, also needs a second approver, and the close publishes a restatement record for it the same day: the account, the days whose balance changed, and the fee and profit differences. That record feeds the refund decision and its 10-day notice, the complaint answer, and the check on filed returns. The ledger already computes everything the record needs, because it keeps both axes. The gate and an owner for it do not exist yet.
 
 # 3. Authorization lifecycle
 
@@ -81,18 +81,18 @@ The mirror case is a settlement with no authorization at all. The model rejects 
 
 # 4. What I cut and why
 
-Each cut kept the build inside the spec. The right column is what each one leaves for production.
+Each cut kept the build inside the spec. The right column is what each one leaves for production. A § number points to `AMBIGUITIES.md`.
 
 | Cut | Production risk it defers |
 |-----------------|-----------------|
 | One process, in memory, one thread, no persistence. | A crash loses everything. There is no durability, no concurrency control, and ordering is only as good as the single input stream. |
 | Single-entry postings on customer accounts; no general-ledger legs for fee income, interest expense or suspense. | No trial balance, so the ledger cannot be reconciled with the general ledger or with nostro accounts, and a bug that creates money leaves no imbalance to find. |
 | Days only: no clock, cut-off time, time zone or business calendar. | "Which day was it booked" becomes a dispute around midnight, and value-date rules usually depend on a cut-off. |
-| The close checks every day from Day 1. | Close time grows with the age of the account (§1). |
+| The close checks every day from Day 1. | Close time grows with the age of the account (section 1). |
 | Fee policy in code: AED 25.00 and no fee for BHD, which is reported as an error rather than charged (§13). | Fee changes need a release, there is no versioned fee schedule, and a replay after a change would charge history at the new rate. |
 | Fees made unnecessary by a reversal are flagged for review, not refunded (§5); a fee caused only by an earlier flagged fee is not flagged itself. | A customer stays overcharged until someone acts on the flag, and the reviewer has to start from the earliest flagged fee. |
 | Interest is a simple daily rate on final balances, rounded half-even per day, with no day-count convention, and it is interest, not profit (§16). | An Islamic bank cannot ship it as is; returns on deposits need a profit model and its own disclosure. |
-| Holds have no expiry, void, increment, multiple captures or tolerance (§3). | Customer money stays frozen and real clearings get rejected. |
+| Holds have no expiry, void, increment, multiple captures or tolerance (section 3). | Customer money stays frozen and real clearings get rejected. |
 | A reversal takes back a whole event; no partial reversal or adjustment. | A partial refund has to be booked as a new credit and loses its link to the original. |
 | Events are trusted: ids are unique only within one parsed file, with no source authentication and no schema version. | Replays across files can double-post, and a malformed producer is indistinguishable from a real event. |
 | A money overflow or journal error aborts the whole replay. | One bad account stops every account. It should be quarantined and the rest should go on. |
