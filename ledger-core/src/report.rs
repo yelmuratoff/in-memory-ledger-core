@@ -11,7 +11,7 @@ use crate::ids::AccountId;
 use crate::journal::{AsOf, JournalError, Posting, PostingKind};
 use crate::money::{Money, MoneyError};
 use crate::replay::{Accrual, Ledger, ReplayError};
-use crate::scenario::Account;
+use crate::scenario::{Account, EventKind};
 
 #[derive(Debug, Error)]
 pub enum ReportError {
@@ -95,12 +95,28 @@ fn render_account_day(
         .collect::<Result<Vec<_>, MoneyError>>()?;
     write_list(out, "fees assessed", &fees)?;
 
-    let authorizations = ledger
+    let mut authorizations = ledger
         .holds
         .of(&account.id)
         .filter(|hold| hold.placed <= day)
         .map(|hold| describe_hold(hold, day))
         .collect::<Result<Vec<_>, _>>()?;
+    authorizations.extend(
+        ledger
+            .rejections
+            .iter()
+            .filter(|rejection| rejection.account == account.id && rejection.booked <= day)
+            .filter_map(|rejection| match &rejection.kind {
+                EventKind::Authorization { auth, amount } => {
+                    Some(format!("{auth} {amount} declined on {}", rejection.booked))
+                }
+                EventKind::Credit { .. }
+                | EventKind::Debit { .. }
+                | EventKind::Settlement { .. }
+                | EventKind::Reversal { .. }
+                | EventKind::InstalmentCredit { .. } => None,
+            }),
+    );
     write_list(out, "authorizations", &authorizations)?;
     Ok(())
 }

@@ -51,6 +51,7 @@ pub struct Rejection {
     pub booked: Day,
     pub value: Day,
     pub account: AccountId,
+    pub kind: EventKind,
     pub reason: RejectReason,
 }
 
@@ -200,6 +201,7 @@ impl Engine {
                     booked: event.booked,
                     value: event.value,
                     account: event.account.clone(),
+                    kind: event.kind.clone(),
                     reason,
                 });
                 Ok(())

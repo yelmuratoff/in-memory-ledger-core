@@ -216,3 +216,47 @@ fn an_authorization_appears_from_the_day_it_is_placed() {
 "
     ));
 }
+
+#[test]
+fn a_declined_authorization_appears_from_the_day_it_is_declined() {
+    let ledger = replay(
+        &parse(
+            "ACCOUNT A AED 100.00
+             EVENT H 3 3 A AUTHORIZATION AUTH-1 AED 150.00",
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let report = render(&ledger).unwrap();
+    assert!(report.contains(
+        "Day 2
+  A (AED)
+    closing ledger balance: AED 100.00
+    as known at end: AED 100.00
+    available at close: AED 100.00
+    entries booked: none
+    fees assessed: none
+    authorizations: none
+  errors: none
+"
+    ));
+    assert!(report.contains(
+        "    authorizations:
+      AUTH-1 AED 150.00 declined on Day 3
+  errors:
+    H rejected: available balance"
+    ));
+    assert!(report.contains(
+        "Day 4
+  A (AED)
+    closing ledger balance: AED 100.00
+    as known at end: AED 100.00
+    available at close: AED 100.00
+    entries booked: none
+    fees assessed: none
+    authorizations:
+      AUTH-1 AED 150.00 declined on Day 3
+  errors: none
+"
+    ));
+}

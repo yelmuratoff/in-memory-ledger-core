@@ -29,7 +29,7 @@ For each day and account:
 - `available at close`: the closing ledger balance minus the holds still open at the close.
 - `entries booked`: entries booked that day, with their value date.
 - `fees assessed`: overdraft fees booked that day, each with the day it charges for.
-- `authorizations`: every hold placed so far, either still held or with its settlement and the amount it released.
+- `authorizations`: every hold placed so far, either still held or with its settlement and the amount it released, then every authorization declined so far. A decline places no hold; its reason is under `errors` on the day it was declined.
 
 Each day ends with `errors`: events that moved no money and why, and negative days in a currency with no overdraft fee. After Day 6 come each day's interest accrual and the capitalized total, then the overdraft fees whose day would no longer be negative without them. Those fees are flagged for review, not refunded.
 
