@@ -49,6 +49,12 @@ CARGO_BUILD_WARNINGS=deny cargo clippy --workspace --all-targets
 cargo test --workspace
 ```
 
+`ledger-core/tests/fixture_report.txt` is the full fixture report the tests expect, and `ledger-core/tests/acceptance.rs` has one test per acceptance criterion, refused or not (`REJECTED.md`). One test fails against this design on purpose and is ignored so the suite stays green. Its comments say what it reveals. Run it with:
+
+```sh
+cargo test -p ledger-core --test design_gap -- --ignored
+```
+
 ## Layout
 
 - `ledger-core`: parsing, replay and report rendering, with no I/O. The replay checks its invariants after every event and every close and stops with an error if one fails.
